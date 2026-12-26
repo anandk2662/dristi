@@ -25,6 +25,13 @@
       cat: "tools",
     },
     {
+      src: "screenshots/permissions.png",
+      title: "Two-Layer Permissions",
+      sub: "Android OS permissions paired with granular Dristi tool toggles",
+      tag: "Permissions",
+      cat: "permissions",
+    },
+    {
       src: "screenshots/lively-telugu-capabilities.jpg",
       title: "Lively · Telugu Capabilities",
       sub: "Explains alarms, timers, DND, SMS & contacts in Telugu",
@@ -32,11 +39,11 @@
       cat: "voice",
     },
     {
-      src: "screenshots/permissions.png",
-      title: "Two-Layer Permissions",
-      sub: "Android OS permissions paired with granular Dristi tool toggles",
-      tag: "Permissions",
-      cat: "permissions",
+      src: "screenshots/chat-thought.png",
+      title: "Reasoning Trace + Answer",
+      sub: "Collapsible thinking block above the final assistant reply",
+      tag: "Reasoning",
+      cat: "chat",
     },
     {
       src: "screenshots/lively-alarm-toast.jpg",
@@ -81,13 +88,6 @@
       cat: "chat",
     },
     {
-      src: "screenshots/chat-thought.png",
-      title: "Reasoning Trace + Answer",
-      sub: "Collapsible thinking block above the final assistant reply",
-      tag: "Reasoning",
-      cat: "chat",
-    },
-    {
       src: "screenshots/chat-tool-list.png",
       title: "Tool Execution List",
       sub: "Clear view of every tool call and permission state",
@@ -103,7 +103,7 @@
     html.setAttribute("data-theme", theme);
     localStorage.setItem("dristi-theme", theme);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) metaTheme.setAttribute("content", theme === "light" ? "#f7f7f8" : "#000000");
+    if (metaTheme) metaTheme.setAttribute("content", theme === "light" ? "#f6f6f7" : "#000000");
     logoEls.forEach((img) => {
       img.src = theme === "light" ? img.dataset.logoLight : img.dataset.logoDark;
     });
@@ -132,7 +132,9 @@
   const scrollProgress = document.getElementById("scrollProgress");
   const updateProgress = () => {
     const max = document.documentElement.scrollHeight - window.innerHeight;
-    if (scrollProgress) scrollProgress.style.width = `${max > 0 ? Math.min(100, (window.scrollY / max) * 100) : 0}%`;
+    if (scrollProgress) {
+      scrollProgress.style.width = `${max > 0 ? Math.min(100, (window.scrollY / max) * 100) : 0}%`;
+    }
   };
   window.addEventListener("scroll", updateProgress, { passive: true });
   updateProgress();
@@ -149,16 +151,17 @@
           io.unobserve(entry.target);
         });
       },
-      { threshold: 0.08, rootMargin: "0px 0px -24px 0px" }
+      { threshold: 0.06, rootMargin: "0px 0px -20px 0px" }
     );
     revealEls.forEach((el) => io.observe(el));
   } else {
     revealEls.forEach((el) => el.classList.add("is-visible"));
   }
 
-  // 5. Spotlight glow
+  // 5. Spotlight glow (desktop pointer)
   document.querySelectorAll(".spotlight").forEach((card) => {
     card.addEventListener("pointermove", (e) => {
+      if (e.pointerType !== "mouse") return;
       const r = card.getBoundingClientRect();
       card.style.setProperty("--mx", `${e.clientX - r.left}px`);
       card.style.setProperty("--my", `${e.clientY - r.top}px`);
@@ -178,7 +181,7 @@
       const slot = (i - deckOffset + n) % n;
       card.setAttribute("data-slot", String(slot));
     });
-    if (deckStatus) deckStatus.textContent = `${deckOffset + 1} / ${n} · Click card or drag`;
+    if (deckStatus) deckStatus.textContent = `${deckOffset + 1} / ${n}`;
   }
 
   function advanceDeck(delta = 1) {
@@ -245,7 +248,7 @@
     });
   }
 
-  // 8. Aceternity Focus Cards + 3D Tilt + Filterable Gallery
+  // 8. Aceternity Focus Cards + 3D Card Effect + Specular Glare (all 13 screenshots)
   const focusGrid = document.getElementById("focusGrid");
   const filterBtns = document.querySelectorAll(".filter-chip");
   let activeFilter = "all";
@@ -282,18 +285,18 @@
           openLightbox(idx);
         }
       });
-      card.addEventListener("pointerenter", () => {
+      card.addEventListener("pointerenter", (e) => {
+        if (e.pointerType !== "mouse") return;
         focusGrid.classList.add("has-hover");
         card.classList.add("is-hovered");
       });
       card.addEventListener("pointermove", (e) => {
+        if (e.pointerType !== "mouse") return;
         const rect = card.getBoundingClientRect();
         const px = (e.clientX - rect.left) / rect.width;
         const py = (e.clientY - rect.top) / rect.height;
-        const ry = (px - 0.5) * 14;
-        const rx = (0.5 - py) * 12;
-        card.style.setProperty("--rx", `${rx.toFixed(2)}deg`);
-        card.style.setProperty("--ry", `${ry.toFixed(2)}deg`);
+        card.style.setProperty("--rx", `${((0.5 - py) * 11).toFixed(2)}deg`);
+        card.style.setProperty("--ry", `${((px - 0.5) * 13).toFixed(2)}deg`);
         card.style.setProperty("--gx", `${(px * 100).toFixed(1)}%`);
         card.style.setProperty("--gy", `${(py * 100).toFixed(1)}%`);
       });
@@ -315,7 +318,7 @@
   });
   renderGallery();
 
-  // 9. Interactive Indian Language Dual-Script Preview
+  // 8. Interactive Indian Language Dual-Script Preview
   const langDemos = [
     { tag: "hi-IN · Auto-detected", user: "“कल सुबह सात बजे का अलार्म लगा दो”", tool: "set_alarm({ hour: 7, minute: 0 }) → Allowed", native: "जी, मैंने कल सुबह 7:00 बजे का अलार्म लगा दिया है।", en: "Ji, maine kal subah 7:00 baje ka alarm laga diya hai." },
     { tag: "kn-IN · Auto-detected", user: "“ನೀನು ಏನೇನು ಮಾಡಬಹುದು?”", tool: "voice_reply · saaras:v4 → bulbul:v4-flash", native: "ನಾನು ನಿಮ್ಮ ಫೋನ್‌ನಲ್ಲಿ ಅಲಾರಂ, ಟೈಮರ್ ಮತ್ತು DND ಸೆಟ್ ಮಾಡಬಲ್ಲೆ.", en: "Naanu nimma phone-nalli alarm, timer mattu DND set maadaballe." },
@@ -354,7 +357,7 @@
         lpModeToggle.classList.toggle("is-english", lpEnglish);
       }
       lpCard?.classList.remove("is-switching");
-    }, 120);
+    }, 110);
   }
 
   langPills.forEach((pill) => {
@@ -368,7 +371,7 @@
     renderLangPreview();
   });
 
-  // 10. Interactive How It Works stepper
+  // 9. Interactive How It Works stepper
   const flowData = [
     { tag: "Step 01 · Input Layer", title: "Speak naturally — continuous or one-shot", desc: "Tap the mic for continuous live voice sessions captured via native AudioRecord (16 kHz mono PCM16, 20 ms chunks) with optional Acoustic Echo Cancellation, use one-shot dictation in the composer, or type in any script.", code: "AudioRecord (VOICE_RECOGNITION / AEC) → 640 B PCM16 chunks @ 20 ms" },
     { tag: "Step 02 · Speech Recognition", title: "Auto-detect & transcribe in all Indian languages", desc: "Audio streams over OkHttp WebSocket straight to Sarvam's Saaras v4 realtime endpoint with VAD endpointing enabled. Partial transcripts appear live, and final utterances commit directly into Room history.", code: "wss://api.sarvam.ai/speech-to-text-realtime/ws?model=saaras:v4&mode=transcribe&language_code=auto" },
@@ -402,21 +405,24 @@
       if (flowDesc) flowDesc.textContent = item.desc;
       if (flowCode) flowCode.textContent = item.code;
       flowPanel?.classList.remove("is-switching");
-    }, 110);
+    }, 100);
   }
   function startFlow() {
     stopFlow();
     flowTimer = setInterval(() => setStep((activeStep + 1) % flowData.length), 5600);
   }
   function stopFlow() {
-    if (flowTimer) { clearInterval(flowTimer); flowTimer = null; }
+    if (flowTimer) {
+      clearInterval(flowTimer);
+      flowTimer = null;
+    }
   }
   stepBtns.forEach((btn) => btn.addEventListener("click", () => { setStep(Number(btn.dataset.step)); startFlow(); }));
   document.querySelector(".flow-layout")?.addEventListener("mouseenter", stopFlow);
   document.querySelector(".flow-layout")?.addEventListener("mouseleave", startFlow);
   startFlow();
 
-  // 11. Lightbox Modal (all 13 screenshots, arrows + Esc)
+  // 10. Lightbox Modal (all 13 screenshots, arrows + Esc)
   const lightbox = document.getElementById("lightbox");
   const lightboxImg = document.getElementById("lightboxImg");
   const lightboxTitle = document.getElementById("lightboxTitle");
@@ -427,7 +433,10 @@
   function openLightbox(index) {
     lbIndex = (index + ALL_SCREENSHOTS.length) % ALL_SCREENSHOTS.length;
     const s = ALL_SCREENSHOTS[lbIndex];
-    if (lightboxImg) { lightboxImg.src = s.src; lightboxImg.alt = s.title; }
+    if (lightboxImg) {
+      lightboxImg.src = s.src;
+      lightboxImg.alt = s.title;
+    }
     if (lightboxTitle) lightboxTitle.textContent = s.title;
     if (lightboxSub) lightboxSub.textContent = s.sub;
     if (lightboxCount) lightboxCount.textContent = `${lbIndex + 1} / ${ALL_SCREENSHOTS.length}`;
@@ -443,7 +452,9 @@
   document.getElementById("lightboxClose")?.addEventListener("click", closeLightbox);
   document.getElementById("lightboxPrev")?.addEventListener("click", () => openLightbox(lbIndex - 1));
   document.getElementById("lightboxNext")?.addEventListener("click", () => openLightbox(lbIndex + 1));
-  lightbox?.addEventListener("click", (e) => { if (e.target === lightbox) closeLightbox(); });
+  lightbox?.addEventListener("click", (e) => {
+    if (e.target === lightbox) closeLightbox();
+  });
   window.addEventListener("keydown", (e) => {
     if (lightbox?.hidden) return;
     if (e.key === "Escape") closeLightbox();
