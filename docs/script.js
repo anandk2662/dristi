@@ -1,10 +1,104 @@
 (() => {
   const html = document.documentElement;
 
-  // 1. Theme toggle (persisted) + dark/light logo swap
+  // All 13 cropped app screenshots (zero status bar / gesture pill)
+  const ALL_SCREENSHOTS = [
+    {
+      src: "screenshots/lively-kannada-listening.jpg",
+      title: "Lively · Listening (Kannada)",
+      sub: "Auto-detected Kannada voice input with live native transcript",
+      tag: "Live Voice",
+      cat: "voice",
+    },
+    {
+      src: "screenshots/chat-alarm-tool-te.jpg",
+      title: "Telugu Voice → set_alarm",
+      sub: "Executes native Android Clock alarm in 76 ms with Telugu label",
+      tag: "Tool Call",
+      cat: "tools",
+    },
+    {
+      src: "screenshots/chat-alarm-tool-en.jpg",
+      title: "Alarm Tool Trace (36 ms)",
+      sub: "Expandable JSON arguments, result & status right inside Chat",
+      tag: "Tool Call",
+      cat: "tools",
+    },
+    {
+      src: "screenshots/lively-telugu-capabilities.jpg",
+      title: "Lively · Telugu Capabilities",
+      sub: "Explains alarms, timers, DND, SMS & contacts in Telugu",
+      tag: "Live Voice",
+      cat: "voice",
+    },
+    {
+      src: "screenshots/permissions.png",
+      title: "Two-Layer Permissions",
+      sub: "Android OS permissions paired with granular Dristi tool toggles",
+      tag: "Permissions",
+      cat: "permissions",
+    },
+    {
+      src: "screenshots/lively-alarm-toast.jpg",
+      title: "Live Alarm Triggered",
+      sub: "Spoken English request invokes Android alarm with Telugu toast",
+      tag: "Tool Call",
+      cat: "tools",
+    },
+    {
+      src: "screenshots/lively-kannada-intro.jpg",
+      title: "Lively · Speaking (Kannada)",
+      sub: "Real-time Bulbul voice playback with synchronized live caption",
+      tag: "Live Voice",
+      cat: "voice",
+    },
+    {
+      src: "screenshots/lively-kannada-capabilities.jpg",
+      title: "Kannada Device Help",
+      sub: "Interactive voice explanation of alarms, timers & DND",
+      tag: "Live Voice",
+      cat: "voice",
+    },
+    {
+      src: "screenshots/lively-telugu-listening.jpg",
+      title: "Lively · Listening (Telugu)",
+      sub: "Active mic orb ready for continuous follow-up turns",
+      tag: "Live Voice",
+      cat: "voice",
+    },
+    {
+      src: "screenshots/lively-telugu-speaking.jpg",
+      title: "Lively · Speaking (Telugu)",
+      sub: "Low-latency native Telugu speech response",
+      tag: "Live Voice",
+      cat: "voice",
+    },
+    {
+      src: "screenshots/chat-tools.png",
+      title: "Chat With Tool Catalog",
+      sub: "Markdown responses summarizing callable Android tools",
+      tag: "Chat",
+      cat: "chat",
+    },
+    {
+      src: "screenshots/chat-thought.png",
+      title: "Reasoning Trace + Answer",
+      sub: "Collapsible thinking block above the final assistant reply",
+      tag: "Reasoning",
+      cat: "chat",
+    },
+    {
+      src: "screenshots/chat-tool-list.png",
+      title: "Tool Execution List",
+      sub: "Clear view of every tool call and permission state",
+      tag: "Tool Call",
+      cat: "tools",
+    },
+  ];
+
+  // 1. Theme toggle + logo swap
   const themeToggle = document.getElementById("themeToggle");
   const logoEls = document.querySelectorAll("[data-logo-dark]");
-
   function applyTheme(theme) {
     html.setAttribute("data-theme", theme);
     localStorage.setItem("dristi-theme", theme);
@@ -14,15 +108,10 @@
       img.src = theme === "light" ? img.dataset.logoLight : img.dataset.logoDark;
     });
   }
-
   const savedTheme = localStorage.getItem("dristi-theme");
-  if (savedTheme === "light" || savedTheme === "dark") {
-    applyTheme(savedTheme);
-  }
-
+  if (savedTheme === "light" || savedTheme === "dark") applyTheme(savedTheme);
   themeToggle?.addEventListener("click", () => {
-    const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
-    applyTheme(next);
+    applyTheme(html.getAttribute("data-theme") === "dark" ? "light" : "dark");
   });
 
   // 2. Mobile nav menu
@@ -39,17 +128,16 @@
     });
   });
 
-  // 3. Scroll progress bar
+  // 3. Scroll progress
   const scrollProgress = document.getElementById("scrollProgress");
-  function updateProgress() {
+  const updateProgress = () => {
     const max = document.documentElement.scrollHeight - window.innerHeight;
-    const pct = max > 0 ? Math.min(100, Math.max(0, (window.scrollY / max) * 100)) : 0;
-    if (scrollProgress) scrollProgress.style.width = `${pct}%`;
-  }
+    if (scrollProgress) scrollProgress.style.width = `${max > 0 ? Math.min(100, (window.scrollY / max) * 100) : 0}%`;
+  };
   window.addEventListener("scroll", updateProgress, { passive: true });
   updateProgress();
 
-  // 4. Staggered scroll reveal
+  // 4. Scroll reveal
   const revealEls = document.querySelectorAll(".reveal");
   if ("IntersectionObserver" in window) {
     const io = new IntersectionObserver(
@@ -61,272 +149,232 @@
           io.unobserve(entry.target);
         });
       },
-      { threshold: 0.1, rootMargin: "0px 0px -30px 0px" }
+      { threshold: 0.08, rootMargin: "0px 0px -24px 0px" }
     );
     revealEls.forEach((el) => io.observe(el));
   } else {
     revealEls.forEach((el) => el.classList.add("is-visible"));
   }
 
-  // 5. Pointer-follow spotlight on cards
+  // 5. Spotlight glow
   document.querySelectorAll(".spotlight").forEach((card) => {
     card.addEventListener("pointermove", (e) => {
-      const rect = card.getBoundingClientRect();
-      card.style.setProperty("--mx", `${e.clientX - rect.left}px`);
-      card.style.setProperty("--my", `${e.clientY - rect.top}px`);
+      const r = card.getBoundingClientRect();
+      card.style.setProperty("--mx", `${e.clientX - r.left}px`);
+      card.style.setProperty("--my", `${e.clientY - r.top}px`);
     });
   });
 
-  // 6. Interactive Hero Voice Simulator — covers all 11 Indian languages + Case I/II dual-script toggle
-  const demoTurns = [
-    {
-      lang: "hi-IN",
-      state: "Speaking · hi-IN (auto)",
-      userLabel: "Voice command · hi-IN",
-      user: "कल सुबह सात बजे का अलार्म लगा दो",
-      trace: "set_alarm({ hour: 7, minute: 0 }) → OK",
-      native: "जी, मैंने कल सुबह 7:00 बजे का अलार्म लगा दिया है।",
-      english: "Ji, maine kal subah 7:00 baje ka alarm laga diya hai.",
-      extra: "Alarm set via Android Clock intent. Audio speaks Hindi while screen shows English transliteration.",
-      caption: "bulbul:v4-flash · Speaking in Hindi",
-      topChip: "saaras:v4 · Detected hi-IN",
-      bottomChip: "Alarm scheduled · 07:00",
-    },
-    {
-      lang: "ta-IN",
-      state: "Speaking · ta-IN (auto)",
-      userLabel: "Voice command · ta-IN",
-      user: "இப்போது Do Not Disturb ஆன் செய்",
-      trace: "set_dnd({ enabled: true }) → OK",
-      native: "சரி, Do Not Disturb ஆன் செய்துவிட்டேன்.",
-      english: "Sari, Do Not Disturb on seithuvitten.",
-      extra: "DND policy access verified locally via PermissionChecker before executing.",
-      caption: "bulbul:v4-flash · Speaking in Tamil",
-      topChip: "saaras:v4 · Detected ta-IN",
-      bottomChip: "DND enabled · Allowed",
-    },
-    {
-      lang: "bn-IN",
-      state: "Speaking · bn-IN (auto)",
-      userLabel: "Voice command · bn-IN",
-      user: "প্রতিদিন রাত দশটায় রিমাইন্ডার দাও",
-      trace: "schedule_task(DAILY, 22:00) → Saved",
-      native: "ঠিক আছে, প্রতিদিন রাত ১০টায় রিমাইন্ডার সেট করেছি।",
-      english: "Thik ache, protidin raat 10tay reminder set korechi.",
-      extra: "Recurring reminder stored in Room TaskDatabase and scheduled with WorkManager.",
-      caption: "bulbul:v4-flash · Speaking in Bengali",
-      topChip: "saaras:v4 · Detected bn-IN",
-      bottomChip: "Daily task · WorkManager",
-    },
-    {
-      lang: "te-IN",
-      state: "Speaking · te-IN (auto)",
-      userLabel: "Voice command · te-IN",
-      user: "పది నిమిషాల టైమర్ పెట్టు",
-      trace: "set_timer({ minutes: 10 }) → OK",
-      native: "సరే, పది నిమిషాల టైమర్ ప్రారంభించాను.",
-      english: "Sare, padi nimishala timer prarambhinchanu.",
-      extra: "Started directly using Android's Clock timer intent with zero cloud relay.",
-      caption: "bulbul:v4-flash · Speaking in Telugu",
-      topChip: "saaras:v4 · Detected te-IN",
-      bottomChip: "Timer started · 10:00",
-    },
-    {
-      lang: "en-IN",
-      state: "Speaking · en-IN (auto)",
-      userLabel: "Voice command · en-IN",
-      user: "Read my latest notification and mute media",
-      trace: "list_notifications() · set_volume(media=0) → OK",
-      native: "You have 1 message from Aarav. Media volume is now muted.",
-      english: "You have 1 message from Aarav. Media volume is now muted.",
-      extra: "Two chained Android actions completed inside one turn with full trace inspection.",
-      caption: "bulbul:v4-flash · Speaking in English (IN)",
-      topChip: "saaras:v4 · Detected en-IN",
-      bottomChip: "2 tools run · Allowed",
-    },
-    {
-      lang: "mr-IN",
-      state: "Speaking · mr-IN (auto)",
-      userLabel: "Voice command · mr-IN",
-      user: "आवाज कमी करा आणि मीटिंगची आठवण द्या",
-      trace: "set_volume(30%) · schedule_task(ONCE) → OK",
-      native: "मी आवाज कमी केला आहे आणि मीटिंगचा रिमाइंडर लावला आहे.",
-      english: "Mi awaj kami kela ahe ani meetingcha reminder lavla ahe.",
-      extra: "Offline volume control + scheduled reminder persisted across device reboots.",
-      caption: "bulbul:v4-flash · Speaking in Marathi",
-      topChip: "saaras:v4 · Detected mr-IN",
-      bottomChip: "Volume + reminder set",
-    },
-    {
-      lang: "gu-IN",
-      state: "Speaking · gu-IN (auto)",
-      userLabel: "Voice command · gu-IN",
-      user: "આજની મીટિંગની વિગત નોટિફિકેશનમાં બતાવો",
-      trace: "send_notification('Meeting reminder') → OK",
-      native: "મેં આજની મીટિંગ માટે નોટિફિકેશન મોકલી દીધું છે.",
-      english: "Me aajni meeting mate notification mokli didhu che.",
-      extra: "Local notification posted straight on-device after runtime permission check.",
-      caption: "bulbul:v4-flash · Speaking in Gujarati",
-      topChip: "saaras:v4 · Detected gu-IN",
-      bottomChip: "Notification posted",
-    },
-    {
-      lang: "kn-IN",
-      state: "Speaking · kn-IN (auto)",
-      userLabel: "Voice command · kn-IN",
-      user: "ಅಪ್ಪನ ಫೋನ್ ನಂಬರ್ ಹುಡುಕು",
-      trace: "search_contacts({ query: 'Appa' }) → OK",
-      native: "ಅಪ್ಪನ ನಂಬರ್ ಸಿಕ್ಕಿದೆ, ಈಗ ಪರದೆಯ ಮೇಲೆ ತೋರಿಸುತ್ತಿದ್ದೇನೆ.",
-      english: "Appana number sikkide, eega paradeya mele torisuttiddene.",
-      extra: "Contacts lookup ran locally after READ_CONTACTS & Dristi tool toggle verification.",
-      caption: "bulbul:v4-flash · Speaking in Kannada",
-      topChip: "saaras:v4 · Detected kn-IN",
-      bottomChip: "Contact found locally",
-    },
-    {
-      lang: "ml-IN",
-      state: "Speaking · ml-IN (auto)",
-      userLabel: "Voice command · ml-IN",
-      user: "വൈഫൈ സെറ്റിംഗ്സ് തുറക്കൂ",
-      trace: "open_settings({ page: 'wifi' }) → OK",
-      native: "തീർച്ചയായും, വൈഫൈ സെറ്റിംഗ്സ് തുറക്കുന്നു.",
-      english: "Theerchayayum, Wi-Fi settings thurakkunnu.",
-      extra: "Android system settings opened immediately using native SettingsTool intent.",
-      caption: "bulbul:v4-flash · Speaking in Malayalam",
-      topChip: "saaras:v4 · Detected ml-IN",
-      bottomChip: "Settings opened",
-    },
-    {
-      lang: "pa-IN",
-      state: "Speaking · pa-IN (auto)",
-      userLabel: "Voice command · pa-IN",
-      user: "ਸਵੇਰੇ ਛੇ ਵਜੇ ਦਾ ਰੋਜ਼ਾਨਾ ਅਲਾਰਮ ਲਗਾਓ",
-      trace: "set_alarm({ hour: 6, minute: 0 }) → OK",
-      native: "ਠੀਕ ਹੈ, ਸਵੇਰੇ 6 ਵਜੇ ਦਾ ਅਲਾਰਮ ਲਗਾ ਦਿੱਤਾ ਹੈ।",
-      english: "Theek hai, savere 6 vaje da alarm laga ditta hai.",
-      extra: "Voice responds in Punjabi while on-screen text stays readable in English script.",
-      caption: "bulbul:v4-flash · Speaking in Punjabi",
-      topChip: "saaras:v4 · Detected pa-IN",
-      bottomChip: "Alarm set · 06:00",
-    },
-    {
-      lang: "od-IN",
-      state: "Speaking · or/od-IN (auto)",
-      userLabel: "Voice command · or-IN",
-      user: "ମୋର ଶେଷ କଲ୍ ଲଗ୍ ଦେଖାଅ",
-      trace: "read_call_log({ limit: 3 }) → OK",
-      native: "ଆପଣଙ୍କର ଶେଷ ତିନୋଟି କଲ୍ ବିବରଣୀ ଏଠାରେ ଅଛି।",
-      english: "Apanankara sesha tinoti call bibarani ethare achhi.",
-      extra: "Automatic Odia code mapping: or-IN for Saaras STT ↔ od-IN for Bulbul TTS.",
-      caption: "bulbul:v4-flash · Speaking in Odia",
-      topChip: "saaras:v4 · Detected or-IN",
-      bottomChip: "Call log fetched locally",
-    },
-  ];
+  // 6. React Bits Card Swap 3D Deck (Hero)
+  const swapCards = Array.from(document.querySelectorAll("#cardSwap .swap-card"));
+  const deckStatus = document.getElementById("deckStatus");
+  let deckOffset = 0;
+  let deckTimer = null;
 
-  let turnIndex = 0;
-  let englishMode = false;
-
-  const demoChat = document.getElementById("demoChat");
-  const demoState = document.getElementById("demoState");
-  const demoUserLabel = document.getElementById("demoUserLabel");
-  const demoUserText = document.getElementById("demoUserText");
-  const demoTrace = document.querySelector("#demoTrace .trace-code");
-  const demoVoiceTag = document.getElementById("demoVoiceTag");
-  const demoAssistantText = document.getElementById("demoAssistantText");
-  const demoExtraNote = document.getElementById("demoExtraNote");
-  const demoCaption = document.getElementById("demoCaption");
-  const demoFloatTop = document.getElementById("demoFloatTop");
-  const demoFloatBottom = document.getElementById("demoFloatBottom");
-  const demoModeToggle = document.getElementById("demoModeToggle");
-  const demoNextTurn = document.getElementById("demoNextTurn");
-  const langPills = document.querySelectorAll(".lang-pill");
-
-  function renderDemoTurn(animate = true) {
-    const turn = demoTurns[turnIndex];
-    langPills.forEach((pill, i) => pill.classList.toggle("active", i === turnIndex));
-
-    const update = () => {
-      if (demoState) demoState.textContent = turn.state;
-      if (demoUserLabel) demoUserLabel.textContent = turn.userLabel;
-      if (demoUserText) demoUserText.textContent = turn.user;
-      if (demoTrace) demoTrace.textContent = turn.trace;
-      if (demoVoiceTag) demoVoiceTag.textContent = `TTS: ${turn.lang}`;
-      if (demoAssistantText) demoAssistantText.textContent = englishMode ? turn.english : turn.native;
-      if (demoExtraNote) {
-        demoExtraNote.hidden = !englishMode;
-        demoExtraNote.textContent = turn.extra;
-      }
-      if (demoCaption) demoCaption.textContent = turn.caption;
-      if (demoFloatTop) demoFloatTop.textContent = turn.topChip;
-      if (demoFloatBottom) demoFloatBottom.textContent = turn.bottomChip;
-      if (demoModeToggle) {
-        demoModeToggle.textContent = englishMode ? "EN text" : "Native";
-        demoModeToggle.classList.toggle("is-english", englishMode);
-      }
-    };
-
-    if (!animate || !demoChat) {
-      update();
-      return;
-    }
-    demoChat.classList.add("is-switching");
-    setTimeout(() => {
-      update();
-      demoChat.classList.remove("is-switching");
-    }, 170);
+  function renderDeck() {
+    const n = swapCards.length;
+    if (!n) return;
+    swapCards.forEach((card, i) => {
+      const slot = (i - deckOffset + n) % n;
+      card.setAttribute("data-slot", String(slot));
+    });
+    if (deckStatus) deckStatus.textContent = `${deckOffset + 1} / ${n} · Click card or drag`;
   }
 
-  demoModeToggle?.addEventListener("click", () => {
-    englishMode = !englishMode;
-    renderDemoTurn(true);
-  });
+  function advanceDeck(delta = 1) {
+    if (!swapCards.length) return;
+    deckOffset = (deckOffset + delta + swapCards.length) % swapCards.length;
+    renderDeck();
+  }
 
-  demoNextTurn?.addEventListener("click", () => {
-    turnIndex = (turnIndex + 1) % demoTurns.length;
-    renderDemoTurn(true);
+  function startDeckAuto() {
+    stopDeckAuto();
+    deckTimer = setInterval(() => advanceDeck(1), 4200);
+  }
+  function stopDeckAuto() {
+    if (deckTimer) {
+      clearInterval(deckTimer);
+      deckTimer = null;
+    }
+  }
+
+  document.getElementById("deckNext")?.addEventListener("click", () => { advanceDeck(1); startDeckAuto(); });
+  document.getElementById("deckPrev")?.addEventListener("click", () => { advanceDeck(-1); startDeckAuto(); });
+
+  const cardSwapEl = document.getElementById("cardSwap");
+  let dragStartX = null;
+  cardSwapEl?.addEventListener("pointerdown", (e) => { dragStartX = e.clientX; });
+  cardSwapEl?.addEventListener("pointerup", (e) => {
+    if (dragStartX === null) return;
+    const dx = e.clientX - dragStartX;
+    dragStartX = null;
+    if (Math.abs(dx) > 36) {
+      advanceDeck(dx < 0 ? 1 : -1);
+      startDeckAuto();
+    }
   });
+  swapCards.forEach((card) => {
+    card.addEventListener("click", () => {
+      if (card.getAttribute("data-slot") === "0") {
+        openLightbox(Number(card.dataset.lbIndex || 0));
+      } else {
+        advanceDeck(1);
+        startDeckAuto();
+      }
+    });
+  });
+  cardSwapEl?.addEventListener("mouseenter", stopDeckAuto);
+  cardSwapEl?.addEventListener("mouseleave", startDeckAuto);
+  renderDeck();
+  startDeckAuto();
+
+  // 7. Infinite Marquee Strip (duplicated for seamless loop)
+  const marqueeRowA = document.getElementById("marqueeRowA");
+  if (marqueeRowA) {
+    const items = [...ALL_SCREENSHOTS, ...ALL_SCREENSHOTS];
+    marqueeRowA.innerHTML = items
+      .map(
+        (s, i) =>
+          `<button type="button" class="marquee-item" data-lb-index="${i % ALL_SCREENSHOTS.length}" aria-label="${s.title}">` +
+          `<img src="${s.src}" alt="${s.title}" loading="lazy" />` +
+          `</button>`
+      )
+      .join("");
+    marqueeRowA.querySelectorAll(".marquee-item").forEach((el) => {
+      el.addEventListener("click", () => openLightbox(Number(el.dataset.lbIndex)));
+    });
+  }
+
+  // 8. Aceternity Focus Cards + 3D Tilt + Filterable Gallery
+  const focusGrid = document.getElementById("focusGrid");
+  const filterBtns = document.querySelectorAll(".filter-chip");
+  let activeFilter = "all";
+
+  function renderGallery() {
+    if (!focusGrid) return;
+    const list = ALL_SCREENSHOTS.map((item, idx) => ({ ...item, idx })).filter(
+      (item) => activeFilter === "all" || item.cat === activeFilter
+    );
+
+    focusGrid.innerHTML = list
+      .map(
+        (item) => `
+        <figure class="focus-card" tabindex="0" role="button" data-lb-index="${item.idx}" aria-label="Open ${item.title}">
+          <div class="focus-media">
+            <img src="${item.src}" alt="${item.title}" loading="lazy" />
+            <span class="focus-tag">${item.tag}</span>
+          </div>
+          <figcaption>
+            <strong>${item.title}</strong>
+            <span>${item.sub}</span>
+          </figcaption>
+        </figure>`
+      )
+      .join("");
+
+    const cards = focusGrid.querySelectorAll(".focus-card");
+    cards.forEach((card) => {
+      const idx = Number(card.dataset.lbIndex);
+      card.addEventListener("click", () => openLightbox(idx));
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openLightbox(idx);
+        }
+      });
+      card.addEventListener("pointerenter", () => {
+        focusGrid.classList.add("has-hover");
+        card.classList.add("is-hovered");
+      });
+      card.addEventListener("pointermove", (e) => {
+        const rect = card.getBoundingClientRect();
+        const px = (e.clientX - rect.left) / rect.width;
+        const py = (e.clientY - rect.top) / rect.height;
+        const ry = (px - 0.5) * 14;
+        const rx = (0.5 - py) * 12;
+        card.style.setProperty("--rx", `${rx.toFixed(2)}deg`);
+        card.style.setProperty("--ry", `${ry.toFixed(2)}deg`);
+        card.style.setProperty("--gx", `${(px * 100).toFixed(1)}%`);
+        card.style.setProperty("--gy", `${(py * 100).toFixed(1)}%`);
+      });
+      card.addEventListener("pointerleave", () => {
+        card.classList.remove("is-hovered");
+        card.style.setProperty("--rx", "0deg");
+        card.style.setProperty("--ry", "0deg");
+        focusGrid.classList.remove("has-hover");
+      });
+    });
+  }
+
+  filterBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeFilter = btn.dataset.filter || "all";
+      filterBtns.forEach((b) => b.classList.toggle("active", b === btn));
+      renderGallery();
+    });
+  });
+  renderGallery();
+
+  // 9. Interactive Indian Language Dual-Script Preview
+  const langDemos = [
+    { tag: "hi-IN · Auto-detected", user: "“कल सुबह सात बजे का अलार्म लगा दो”", tool: "set_alarm({ hour: 7, minute: 0 }) → Allowed", native: "जी, मैंने कल सुबह 7:00 बजे का अलार्म लगा दिया है।", en: "Ji, maine kal subah 7:00 baje ka alarm laga diya hai." },
+    { tag: "kn-IN · Auto-detected", user: "“ನೀನು ಏನೇನು ಮಾಡಬಹುದು?”", tool: "voice_reply · saaras:v4 → bulbul:v4-flash", native: "ನಾನು ನಿಮ್ಮ ಫೋನ್‌ನಲ್ಲಿ ಅಲಾರಂ, ಟೈಮರ್ ಮತ್ತು DND ಸೆಟ್ ಮಾಡಬಲ್ಲೆ.", en: "Naanu nimma phone-nalli alarm, timer mattu DND set maadaballe." },
+    { tag: "te-IN · Auto-detected", user: "“ఏదో ఒకటి చేసి చూపించు.”", tool: "set_alarm({ hour: 12, minute: 30, label: 'టీ టెస్ట్' }) → 76 ms", native: "చూడండి, నేను మధ్యాహ్నం 12:30 కి అలారం సెట్ చేశాను.", en: "Choodandi, nenu madhyahnam 12:30 ki alarm set chesanu." },
+    { tag: "ta-IN · Auto-detected", user: "“இப்போது Do Not Disturb ஆன் செய்”", tool: "set_dnd({ enabled: true }) → Allowed", native: "சரி, Do Not Disturb ஆன் செய்துவிட்டேன்.", en: "Sari, Do Not Disturb on seithuvitten." },
+    { tag: "bn-IN · Auto-detected", user: "“প্রতিদিন রাত দশটায় রিমাইন্ডার দাও”", tool: "schedule_task(DAILY, 22:00) → Saved", native: "ঠিক আছে, প্রতিদিন রাত ১০টায় রিমাইন্ডার সেট করেছি।", en: "Thik ache, protidin raat 10tay reminder set korechi." },
+    { tag: "en-IN · Auto-detected", user: "“Try setting an alarm for the next ten minutes.”", tool: "set_alarm({ hour: 14, minute: 30 }) → 36 ms", native: "Done! I've set an alarm for 14:30. Anything else?", en: "Done! I've set an alarm for 14:30. Anything else?" },
+    { tag: "mr-IN · Auto-detected", user: "“आवाज कमी करा आणि मीटिंगची आठवण द्या”", tool: "set_volume(30%) · schedule_task(ONCE) → OK", native: "मी आवाज कमी केला आहे आणि मीटिंगचा रिमाइंडर लावला आहे.", en: "Mi awaj kami kela ahe ani meetingcha reminder lavla ahe." },
+    { tag: "gu-IN · Auto-detected", user: "“આજની મીટિંગની નોટિફિકેશન મોકલો”", tool: "send_notification('Meeting reminder') → OK", native: "મેં આજની મીટિંગ માટે નોટિફિકેશન મોકલી દીધું છે.", en: "Me aajni meeting mate notification mokli didhu che." },
+    { tag: "ml-IN · Auto-detected", user: "“വൈഫൈ സെറ്റിംഗ്സ് തുറക്കൂ”", tool: "open_settings({ page: 'wifi' }) → OK", native: "തീർച്ചയായും, വൈഫൈ സെറ്റിംഗ്സ് തുറക്കുന്നു.", en: "Theerchayayum, Wi-Fi settings thurakkunnu." },
+    { tag: "pa-IN · Auto-detected", user: "“ਸਵੇਰੇ ਛੇ ਵਜੇ ਦਾ ਅਲਾਰਮ ਲਗਾਓ”", tool: "set_alarm({ hour: 6, minute: 0 }) → OK", native: "ਠੀਕ ਹੈ, ਸਵੇਰੇ 6 ਵਜੇ ਦਾ ਅਲਾਰਮ ਲਗਾ ਦਿੱਤਾ ਹੈ।", en: "Theek hai, savere 6 vaje da alarm laga ditta hai." },
+    { tag: "or/od-IN · Auto-detected", user: "“ମୋର ଶେଷ କଲ୍ ଲଗ୍ ଦେଖାଅ”", tool: "read_call_log({ limit: 3 }) → OK", native: "ଆପଣଙ୍କର ଶେଷ ତିନୋଟି କଲ୍ ବିବରଣୀ ଏଠାରେ ଅଛି।", en: "Apanankara sesha tinoti call bibarani ethare achhi." },
+  ];
+
+  let lpIndex = 0;
+  let lpEnglish = false;
+  const lpCard = document.getElementById("langPreviewCard");
+  const lpTag = document.getElementById("lpTag");
+  const lpUser = document.getElementById("lpUser");
+  const lpTool = document.getElementById("lpTool");
+  const lpReply = document.getElementById("lpReply");
+  const lpModeToggle = document.getElementById("lpModeToggle");
+  const langPills = document.querySelectorAll(".lang-pill");
+
+  function renderLangPreview() {
+    const item = langDemos[lpIndex];
+    langPills.forEach((p, i) => p.classList.toggle("active", i === lpIndex));
+    lpCard?.classList.add("is-switching");
+    setTimeout(() => {
+      if (lpTag) lpTag.textContent = item.tag;
+      if (lpUser) lpUser.textContent = item.user;
+      if (lpTool) lpTool.textContent = item.tool;
+      if (lpReply) lpReply.textContent = lpEnglish ? item.en : item.native;
+      if (lpModeToggle) {
+        lpModeToggle.textContent = lpEnglish ? "EN text" : "Native";
+        lpModeToggle.classList.toggle("is-english", lpEnglish);
+      }
+      lpCard?.classList.remove("is-switching");
+    }, 120);
+  }
 
   langPills.forEach((pill) => {
     pill.addEventListener("click", () => {
-      turnIndex = Number(pill.dataset.demo || 0);
-      renderDemoTurn(true);
-      document.getElementById("top")?.scrollIntoView({ behavior: "smooth" });
+      lpIndex = Number(pill.dataset.demo || 0);
+      renderLangPreview();
     });
   });
+  lpModeToggle?.addEventListener("click", () => {
+    lpEnglish = !lpEnglish;
+    renderLangPreview();
+  });
 
-  // 7. Interactive How It Works stepper
+  // 10. Interactive How It Works stepper
   const flowData = [
-    {
-      tag: "Step 01 · Input Layer",
-      title: "Speak naturally — continuous or one-shot",
-      desc: "Tap the mic for continuous live voice sessions captured via native AudioRecord (16 kHz mono PCM16, 20 ms chunks) with optional Acoustic Echo Cancellation, use one-shot dictation in the composer, or type in any script.",
-      code: "AudioRecord (VOICE_RECOGNITION / AEC) → 640 B PCM16 chunks @ 20 ms",
-    },
-    {
-      tag: "Step 02 · Speech Recognition",
-      title: "Auto-detect & transcribe in all Indian languages",
-      desc: "Audio streams over OkHttp WebSocket straight to Sarvam's Saaras v4 realtime endpoint with VAD endpointing enabled. Partial transcripts appear live, and final utterances commit directly into Room history.",
-      code: "wss://api.sarvam.ai/speech-to-text-realtime/ws?model=saaras:v4&mode=transcribe&language_code=auto",
-    },
-    {
-      tag: "Step 03 · Reasoning & Planning",
-      title: "Full conversation context via Sarvam 105B",
-      desc: "Chat completions run directly against Sarvam's v2 endpoint using your Keystore-encrypted API key. Reasoning blocks (<think>) are separated cleanly from spoken answers and displayed in an expandable trace.",
-      code: "POST https://api.sarvam.ai/v2/chat/completions · sarvam-105b / sarvam-105b-conversations",
-    },
-    {
-      tag: "Step 04 · Two-Layer Consent Gate",
-      title: "Safe Android actions & offline routines",
-      desc: "Before any device tool runs, ToolRegistry verifies both the Android OS runtime/special permission and Dristi's own tool toggle — backed by ConfirmationCoordinator for origin-aware safety.",
-      code: "ToolRegistry.execute(name, args) → OS Check ∧ Tool Switch ∧ Confirmation",
-    },
-    {
-      tag: "Step 05 · Voice Synthesis & Sync",
-      title: "Speak back, schedule reminders & persist locally",
-      desc: "Responses play through Bulbul v4 Flash or v3 WebSocket as raw PCM16 frames via AudioTrack, recurring tasks register in WorkManager, and Room persists history, traces, and cached voice previews.",
-      code: "wss://api.sarvam.ai/text-to-speech/ws?model=bulbul:v4-flash → AudioTrack + WorkManager + Room",
-    },
+    { tag: "Step 01 · Input Layer", title: "Speak naturally — continuous or one-shot", desc: "Tap the mic for continuous live voice sessions captured via native AudioRecord (16 kHz mono PCM16, 20 ms chunks) with optional Acoustic Echo Cancellation, use one-shot dictation in the composer, or type in any script.", code: "AudioRecord (VOICE_RECOGNITION / AEC) → 640 B PCM16 chunks @ 20 ms" },
+    { tag: "Step 02 · Speech Recognition", title: "Auto-detect & transcribe in all Indian languages", desc: "Audio streams over OkHttp WebSocket straight to Sarvam's Saaras v4 realtime endpoint with VAD endpointing enabled. Partial transcripts appear live, and final utterances commit directly into Room history.", code: "wss://api.sarvam.ai/speech-to-text-realtime/ws?model=saaras:v4&mode=transcribe&language_code=auto" },
+    { tag: "Step 03 · Reasoning & Planning", title: "Full conversation context via Sarvam 105B", desc: "Chat completions run directly against Sarvam's v2 endpoint using your Keystore-encrypted API key. Reasoning blocks (<think>) are separated cleanly from spoken answers and displayed in an expandable trace.", code: "POST https://api.sarvam.ai/v2/chat/completions · sarvam-105b / sarvam-105b-conversations" },
+    { tag: "Step 04 · Two-Layer Consent Gate", title: "Safe Android actions & offline routines", desc: "Before any device tool runs, ToolRegistry verifies both the Android OS runtime/special permission and Dristi's own tool toggle — backed by ConfirmationCoordinator for origin-aware safety.", code: "ToolRegistry.execute(name, args) → OS Check ∧ Tool Switch ∧ Confirmation" },
+    { tag: "Step 05 · Voice Synthesis & Sync", title: "Speak back, schedule reminders & persist locally", desc: "Responses play through Bulbul v4 Flash or v3 WebSocket as raw PCM16 frames via AudioTrack, recurring tasks register in WorkManager, and Room persists history, traces, documents, and cached voice previews.", code: "wss://api.sarvam.ai/text-to-speech/ws?model=bulbul:v4-flash → AudioTrack + WorkManager + Room" },
   ];
 
   const stepBtns = document.querySelectorAll(".flow-step");
@@ -336,7 +384,6 @@
   const flowDesc = document.getElementById("flowDesc");
   const flowCode = document.getElementById("flowCode");
   const flowDots = document.querySelectorAll("#flowDots span");
-
   let activeStep = 0;
   let flowTimer = null;
 
@@ -344,66 +391,46 @@
     activeStep = idx;
     const item = flowData[idx];
     stepBtns.forEach((btn, i) => {
-      const active = i === idx;
-      btn.classList.toggle("active", active);
-      btn.setAttribute("aria-selected", String(active));
+      btn.classList.toggle("active", i === idx);
+      btn.setAttribute("aria-selected", String(i === idx));
     });
     flowDots.forEach((dot, i) => dot.classList.toggle("active", i === idx));
-    if (flowPanel) flowPanel.classList.add("is-switching");
+    flowPanel?.classList.add("is-switching");
     setTimeout(() => {
       if (flowTag) flowTag.textContent = item.tag;
       if (flowTitle) flowTitle.textContent = item.title;
       if (flowDesc) flowDesc.textContent = item.desc;
       if (flowCode) flowCode.textContent = item.code;
-      if (flowPanel) flowPanel.classList.remove("is-switching");
-    }, 120);
+      flowPanel?.classList.remove("is-switching");
+    }, 110);
   }
-
-  function startFlowCycle() {
-    stopFlowCycle();
+  function startFlow() {
+    stopFlow();
     flowTimer = setInterval(() => setStep((activeStep + 1) % flowData.length), 5600);
   }
-
-  function stopFlowCycle() {
-    if (flowTimer) {
-      clearInterval(flowTimer);
-      flowTimer = null;
-    }
+  function stopFlow() {
+    if (flowTimer) { clearInterval(flowTimer); flowTimer = null; }
   }
+  stepBtns.forEach((btn) => btn.addEventListener("click", () => { setStep(Number(btn.dataset.step)); startFlow(); }));
+  document.querySelector(".flow-layout")?.addEventListener("mouseenter", stopFlow);
+  document.querySelector(".flow-layout")?.addEventListener("mouseleave", startFlow);
+  startFlow();
 
-  stepBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      setStep(Number(btn.dataset.step));
-      startFlowCycle();
-    });
-  });
-
-  const flowLayout = document.querySelector(".flow-layout");
-  flowLayout?.addEventListener("mouseenter", stopFlowCycle);
-  flowLayout?.addEventListener("mouseleave", startFlowCycle);
-  startFlowCycle();
-
-  // 8. Screenshot Lightbox
-  const shots = Array.from(document.querySelectorAll(".shot-card")).map((card) => {
-    const img = card.querySelector("img");
-    const title = card.querySelector("figcaption strong")?.textContent || "";
-    const sub = card.querySelector("figcaption span")?.textContent || "";
-    return { src: img.getAttribute("src"), alt: img.getAttribute("alt"), caption: `${title} — ${sub}` };
-  });
-
+  // 11. Lightbox Modal (all 13 screenshots, arrows + Esc)
   const lightbox = document.getElementById("lightbox");
   const lightboxImg = document.getElementById("lightboxImg");
-  const lightboxCaption = document.getElementById("lightboxCaption");
-  let lightboxIndex = 0;
+  const lightboxTitle = document.getElementById("lightboxTitle");
+  const lightboxSub = document.getElementById("lightboxSub");
+  const lightboxCount = document.getElementById("lightboxCount");
+  let lbIndex = 0;
 
   function openLightbox(index) {
-    lightboxIndex = (index + shots.length) % shots.length;
-    const item = shots[lightboxIndex];
-    if (lightboxImg) {
-      lightboxImg.src = item.src;
-      lightboxImg.alt = item.alt;
-    }
-    if (lightboxCaption) lightboxCaption.textContent = item.caption;
+    lbIndex = (index + ALL_SCREENSHOTS.length) % ALL_SCREENSHOTS.length;
+    const s = ALL_SCREENSHOTS[lbIndex];
+    if (lightboxImg) { lightboxImg.src = s.src; lightboxImg.alt = s.title; }
+    if (lightboxTitle) lightboxTitle.textContent = s.title;
+    if (lightboxSub) lightboxSub.textContent = s.sub;
+    if (lightboxCount) lightboxCount.textContent = `${lbIndex + 1} / ${ALL_SCREENSHOTS.length}`;
     if (lightbox) lightbox.hidden = false;
     document.body.style.overflow = "hidden";
   }
@@ -413,27 +440,14 @@
     document.body.style.overflow = "";
   }
 
-  document.querySelectorAll(".shot-card").forEach((card) => {
-    const idx = Number(card.dataset.index);
-    card.addEventListener("click", () => openLightbox(idx));
-    card.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        openLightbox(idx);
-      }
-    });
-  });
-
   document.getElementById("lightboxClose")?.addEventListener("click", closeLightbox);
-  document.getElementById("lightboxPrev")?.addEventListener("click", () => openLightbox(lightboxIndex - 1));
-  document.getElementById("lightboxNext")?.addEventListener("click", () => openLightbox(lightboxIndex + 1));
-  lightbox?.addEventListener("click", (e) => {
-    if (e.target === lightbox) closeLightbox();
-  });
+  document.getElementById("lightboxPrev")?.addEventListener("click", () => openLightbox(lbIndex - 1));
+  document.getElementById("lightboxNext")?.addEventListener("click", () => openLightbox(lbIndex + 1));
+  lightbox?.addEventListener("click", (e) => { if (e.target === lightbox) closeLightbox(); });
   window.addEventListener("keydown", (e) => {
     if (lightbox?.hidden) return;
     if (e.key === "Escape") closeLightbox();
-    if (e.key === "ArrowLeft") openLightbox(lightboxIndex - 1);
-    if (e.key === "ArrowRight") openLightbox(lightboxIndex + 1);
+    if (e.key === "ArrowLeft") openLightbox(lbIndex - 1);
+    if (e.key === "ArrowRight") openLightbox(lbIndex + 1);
   });
 })();

@@ -19,11 +19,19 @@ import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 data class DocumentJobSubmission(
     val jobId: String,
@@ -76,6 +84,7 @@ class DocumentApi(
         file: File,
         mimeType: String,
         language: String,
+        outputFormat: String = OUTPUT_FORMAT_MD,
         idempotencyKey: String? = null,
     ): AppResult<DocumentJobSubmission> = submitParseBytes(
         apiKey = apiKey,
@@ -83,6 +92,7 @@ class DocumentApi(
         bytes = file.readBytes(),
         mimeType = mimeType,
         language = language,
+        outputFormat = outputFormat,
         idempotencyKey = idempotencyKey,
     )
 
@@ -92,19 +102,22 @@ class DocumentApi(
         bytes: ByteArray,
         mimeType: String,
         language: String,
+        outputFormat: String = OUTPUT_FORMAT_MD,
         idempotencyKey: String? = null,
     ): AppResult<DocumentJobSubmission> {
         val key = apiKey.trim()
         if (key.isEmpty()) return AppResult.Failure(AppError.MissingKey)
-        val safeLang = language.trim().ifBlank { "en-IN" }
+        val safeLang = DocumentAiCatalog.normalizeDocLanguage(language)
+        val safeFormat = DocumentParseFormat.fromWire(outputFormat).wireValue
 
         return try {
             val response = httpClient.submitFormWithBinaryData(
                 url = "$baseUrl/doc-ai/v1/job/parse",
                 formData = formData {
                     append("language", safeLang)
-                    // Sarvam Document AI requires output_format="md" (sending "markdown" returns HTTP 400).
-                    append("output_format", OUTPUT_FORMAT_MD)
+                    // Sarvam Document AI requires output_format to be "md", "html", or "json"
+                    // (sending "markdown" returns HTTP 400).
+                    append("output_format", safeFormat)
                     append(
                         "file",
                         bytes,
@@ -132,6 +145,7 @@ class DocumentApi(
         mimeType: String,
         language: String,
         schemaJson: String,
+        outputFormat: String = "json",
         idempotencyKey: String? = null,
     ): AppResult<DocumentJobSubmission> = submitExtractBytes(
         apiKey = apiKey,
@@ -140,6 +154,7 @@ class DocumentApi(
         mimeType = mimeType,
         language = language,
         schemaJson = schemaJson,
+        outputFormat = outputFormat,
         idempotencyKey = idempotencyKey,
     )
 
@@ -150,11 +165,13 @@ class DocumentApi(
         mimeType: String,
         language: String,
         schemaJson: String,
+        outputFormat: String = "json",
         idempotencyKey: String? = null,
     ): AppResult<DocumentJobSubmission> {
         val key = apiKey.trim()
         if (key.isEmpty()) return AppResult.Failure(AppError.MissingKey)
-        val safeLang = language.trim().ifBlank { "en-IN" }
+        val safeLang = DocumentAiCatalog.normalizeDocLanguage(language)
+        val safeFormat = DocumentExtractFormat.fromWire(outputFormat).wireValue
 
         return try {
             val response = httpClient.submitFormWithBinaryData(
@@ -162,6 +179,7 @@ class DocumentApi(
                 formData = formData {
                     append("language", safeLang)
                     append("schema", schemaJson)
+                    append("output_format", safeFormat)
                     append(
                         "file",
                         bytes,
@@ -180,6 +198,160 @@ class DocumentApi(
             handleJobSubmissionResponse(response)
         } catch (e: Exception) {
             AppResult.Failure(AppError.NetworkUnavailable(e.message ?: "Document extract upload failed"))
+        }
+    }
+
+    suspend fun submitClassifyJob(
+        apiKey: String,
+        file: File,
+        mimeType: String,
+        categories: List<DocumentClassifyCategory>,
+        unmatchedBehavior: String = "suggest_type",
+        maxPages: Int? = null,
+        idempotencyKey: String? = null,
+    ): AppResult<DocumentJobSubmission> = submitClassifyBytes(
+        apiKey = apiKey,
+        fileName = file.name,
+        bytes = file.readBytes(),
+        mimeType = mimeType,
+        categories = categories,
+        unmatchedBehavior = unmatchedBehavior,
+        maxPages = maxPages,
+        idempotencyKey = idempotencyKey,
+    )
+
+    suspend fun submitClassifyBytes(
+        apiKey: String,
+        fileName: String,
+        bytes: ByteArray,
+        mimeType: String,
+        categories: List<DocumentClassifyCategory>,
+        unmatchedBehavior: String = "suggest_type",
+        maxPages: Int? = null,
+        idempotencyKey: String? = null,
+    ): AppResult<DocumentJobSubmission> {
+        val key = apiKey.trim()
+        if (key.isEmpty()) return AppResult.Failure(AppError.MissingKey)
+
+        val requestPayload = buildJsonObject {
+            put(
+                "config",
+                buildJsonObject {
+                    put(
+                        "categories",
+                        buildJsonArray {
+                            categories.filter { it.type.isNotBlank() }.forEach { cat ->
+                                addJsonObject {
+                                    put("type", cat.type.trim())
+                                    if (cat.description.isNotBlank()) {
+                                        put("description", cat.description.trim())
+                                    }
+                                }
+                            }
+                        },
+                    )
+                    put("unmatched_behavior", unmatchedBehavior)
+                },
+            )
+            if (maxPages != null && maxPages > 0) {
+                put("max_pages", maxPages)
+            }
+        }.toString()
+
+        return try {
+            val response = httpClient.submitFormWithBinaryData(
+                url = "$baseUrl/doc-ai/v1/job/classify",
+                formData = formData {
+                    append("request", requestPayload)
+                    append(
+                        "file",
+                        bytes,
+                        Headers.build {
+                            append(HttpHeaders.ContentType, mimeType.ifBlank { "application/octet-stream" })
+                            append(HttpHeaders.ContentDisposition, "filename=\"$fileName\"")
+                        },
+                    )
+                },
+            ) {
+                header(AUTH_HEADER, key)
+                if (!idempotencyKey.isNullOrBlank()) {
+                    header(IDEMPOTENCY_HEADER, idempotencyKey)
+                }
+            }
+            handleJobSubmissionResponse(response)
+        } catch (e: Exception) {
+            AppResult.Failure(AppError.NetworkUnavailable(e.message ?: "Document classify upload failed"))
+        }
+    }
+
+    suspend fun submitSplitJob(
+        apiKey: String,
+        file: File,
+        mimeType: String,
+        categories: List<String> = emptyList(),
+        idempotencyKey: String? = null,
+    ): AppResult<DocumentJobSubmission> = submitSplitBytes(
+        apiKey = apiKey,
+        fileName = file.name,
+        bytes = file.readBytes(),
+        mimeType = mimeType,
+        categories = categories,
+        idempotencyKey = idempotencyKey,
+    )
+
+    suspend fun submitSplitBytes(
+        apiKey: String,
+        fileName: String,
+        bytes: ByteArray,
+        mimeType: String,
+        categories: List<String> = emptyList(),
+        idempotencyKey: String? = null,
+    ): AppResult<DocumentJobSubmission> {
+        val key = apiKey.trim()
+        if (key.isEmpty()) return AppResult.Failure(AppError.MissingKey)
+
+        val requestPayload = buildJsonObject {
+            put(
+                "config",
+                buildJsonObject {
+                    val cleanCats = categories.map { it.trim() }.filter { it.isNotEmpty() }
+                    if (cleanCats.isNotEmpty()) {
+                        put(
+                            "categories",
+                            buildJsonArray {
+                                cleanCats.forEach { name ->
+                                    addJsonObject { put("type", name) }
+                                }
+                            },
+                        )
+                    }
+                },
+            )
+        }.toString()
+
+        return try {
+            val response = httpClient.submitFormWithBinaryData(
+                url = "$baseUrl/doc-ai/v1/job/split",
+                formData = formData {
+                    append("request", requestPayload)
+                    append(
+                        "file",
+                        bytes,
+                        Headers.build {
+                            append(HttpHeaders.ContentType, mimeType.ifBlank { "application/octet-stream" })
+                            append(HttpHeaders.ContentDisposition, "filename=\"$fileName\"")
+                        },
+                    )
+                },
+            ) {
+                header(AUTH_HEADER, key)
+                if (!idempotencyKey.isNullOrBlank()) {
+                    header(IDEMPOTENCY_HEADER, idempotencyKey)
+                }
+            }
+            handleJobSubmissionResponse(response)
+        } catch (e: Exception) {
+            AppResult.Failure(AppError.NetworkUnavailable(e.message ?: "Document split upload failed"))
         }
     }
 
@@ -271,21 +443,54 @@ class DocumentApi(
     fun extractMarkdownFromResults(rawJson: String): Pair<String, Int?> {
         val root = runCatching { json.parseToJsonElement(rawJson) }.getOrNull() ?: return rawJson to null
         if (root is JsonObject) {
+            val usagePages = (root["usage"] as? JsonObject)
+                ?.get("pages_processed")?.jsonPrimitive?.intOrNull
+                ?: (root["usage"] as? JsonObject)?.get("pages_total")?.jsonPrimitive?.intOrNull
             val directMd = root["markdown"]?.jsonPrimitive?.contentOrNull
+                ?: root["html"]?.jsonPrimitive?.contentOrNull
                 ?: root["content"]?.jsonPrimitive?.contentOrNull
                 ?: root["text"]?.jsonPrimitive?.contentOrNull
             val pageCount = root["page_count"]?.jsonPrimitive?.intOrNull
+                ?: usagePages
                 ?: (root["pages"] as? JsonArray)?.size
             if (!directMd.isNullOrBlank()) {
                 return directMd to pageCount
             }
+
+            // Standard /doc-ai/v1/job/parse shape: documents[].pages[]
+            val docsArray = root["documents"] as? JsonArray
+            if (docsArray != null && docsArray.isNotEmpty()) {
+                val docSections = mutableListOf<String>()
+                var totalPages = 0
+                for (docEl in docsArray) {
+                    val docObj = docEl as? JsonObject ?: continue
+                    val pages = docObj["pages"] as? JsonArray
+                    if (pages != null) {
+                        totalPages += pages.size
+                        for (pageEl in pages) {
+                            val pageObj = pageEl as? JsonObject ?: continue
+                            val pageText = extractPageText(pageObj)
+                            if (pageText.isNotBlank()) docSections += pageText
+                        }
+                    } else {
+                        val docText = docObj["markdown"]?.jsonPrimitive?.contentOrNull
+                            ?: docObj["html"]?.jsonPrimitive?.contentOrNull
+                            ?: docObj["content"]?.jsonPrimitive?.contentOrNull
+                            ?: docObj["text"]?.jsonPrimitive?.contentOrNull
+                        if (!docText.isNullOrBlank()) docSections += docText
+                    }
+                }
+                if (docSections.isNotEmpty()) {
+                    return docSections.joinToString("\n\n---\n\n") to
+                        (totalPages.takeIf { it > 0 } ?: pageCount)
+                }
+            }
+
             val pagesArray = root["pages"] as? JsonArray
             if (pagesArray != null) {
                 val joined = pagesArray.mapNotNull { pageEl ->
                     val pageObj = pageEl as? JsonObject ?: return@mapNotNull null
-                    pageObj["markdown"]?.jsonPrimitive?.contentOrNull
-                        ?: pageObj["content"]?.jsonPrimitive?.contentOrNull
-                        ?: pageObj["text"]?.jsonPrimitive?.contentOrNull
+                    extractPageText(pageObj).takeIf { it.isNotBlank() }
                 }.joinToString("\n\n---\n\n")
                 if (joined.isNotBlank()) {
                     return joined to pagesArray.size
@@ -299,6 +504,91 @@ class DocumentApi(
             return rawJson to pageCount
         }
         return rawJson to null
+    }
+
+    private fun extractPageText(pageObj: JsonObject): String {
+        val direct = pageObj["markdown"]?.jsonPrimitive?.contentOrNull
+            ?: pageObj["html"]?.jsonPrimitive?.contentOrNull
+            ?: pageObj["content"]?.jsonPrimitive?.contentOrNull
+            ?: pageObj["text"]?.jsonPrimitive?.contentOrNull
+        if (!direct.isNullOrBlank()) return direct
+
+        val blocks = pageObj["blocks"] as? JsonArray ?: return ""
+        return blocks.mapNotNull { blockEl ->
+            val b = blockEl as? JsonObject ?: return@mapNotNull null
+            b["text"]?.jsonPrimitive?.contentOrNull
+                ?: b["content"]?.jsonPrimitive?.contentOrNull
+                ?: b["markdown"]?.jsonPrimitive?.contentOrNull
+        }.joinToString("\n\n")
+    }
+
+    fun parseExtractedFields(rawJson: String): List<ExtractedFieldSummary> {
+        val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }.getOrNull()
+            ?: return emptyList()
+        val resultObj = (root["result"] as? JsonObject) ?: root
+        val annotationsObj = root["annotations"] as? JsonObject
+        return resultObj.entries.map { (key, valueEl) ->
+            val valueText = when (valueEl) {
+                is JsonNull -> "—"
+                is JsonObject, is JsonArray -> valueEl.toString()
+                else -> valueEl.jsonPrimitive.contentOrNull ?: valueEl.toString()
+            }
+            val ann = annotationsObj?.get(key) as? JsonObject
+            val confidence = ann?.get("confidence")?.jsonPrimitive?.doubleOrNull
+            val pageNum = (ann?.get("sources") as? JsonArray)
+                ?.firstOrNull()
+                ?.let { it as? JsonObject }
+                ?.get("page_num")?.jsonPrimitive?.intOrNull
+            ExtractedFieldSummary(
+                key = key,
+                value = valueText,
+                confidence = confidence,
+                pageNum = pageNum,
+            )
+        }
+    }
+
+    fun parseClassifyResult(rawJson: String): ClassifyResultSummary? {
+        val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }.getOrNull()
+            ?: return null
+        val res = (root["result"] as? JsonObject) ?: root
+        return ClassifyResultSummary(
+            type = res["type"]?.jsonPrimitive?.contentOrNull,
+            status = res["classification_status"]?.jsonPrimitive?.contentOrNull ?: "unknown",
+            confidence = res["confidence"]?.jsonPrimitive?.doubleOrNull,
+            reasoning = res["reasoning"]?.jsonPrimitive?.contentOrNull,
+            reviewRequired = res["review_required"]?.jsonPrimitive?.booleanOrNull ?: false,
+            suggestType = res["suggest_type"]?.jsonPrimitive?.contentOrNull,
+        )
+    }
+
+    fun parseSplitResult(rawJson: String): List<SplitSegmentSummary> {
+        val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }.getOrNull()
+            ?: return emptyList()
+        val segments = (root["result"] as? JsonObject)?.get("documents") as? JsonArray
+            ?: (root["result"] as? JsonObject)?.get("segments") as? JsonArray
+            ?: root["documents"] as? JsonArray
+            ?: root["segments"] as? JsonArray
+            ?: (root["result"] as? JsonArray)
+            ?: return emptyList()
+
+        return segments.mapIndexedNotNull { idx, el ->
+            val obj = el as? JsonObject ?: return@mapIndexedNotNull null
+            val pagesEl = obj["pages"]
+            val pagesStr = when (pagesEl) {
+                is JsonArray -> pagesEl.mapNotNull { p -> p.jsonPrimitive.contentOrNull }.joinToString(", ")
+                null -> obj["page_range"]?.jsonPrimitive?.contentOrNull ?: "?"
+                else -> pagesEl.jsonPrimitive.contentOrNull ?: "?"
+            }
+            SplitSegmentSummary(
+                index = idx + 1,
+                type = obj["type"]?.jsonPrimitive?.contentOrNull
+                    ?: obj["category"]?.jsonPrimitive?.contentOrNull,
+                pages = pagesStr,
+                documentRef = obj["document_ref"]?.jsonPrimitive?.contentOrNull,
+                reviewRequired = obj["review_required"]?.jsonPrimitive?.booleanOrNull ?: false,
+            )
+        }
     }
 
     private suspend fun handleJobSubmissionResponse(response: HttpResponse): AppResult<DocumentJobSubmission> {
@@ -319,6 +609,7 @@ class DocumentApi(
         402 -> AppError.InsufficientCredits
         429 -> AppError.RateLimited(null)
         400, 422 -> AppError.BadRequest(extractErrorMessage(body))
+        409 -> AppError.ServerError(409, "Results are not ready yet — please retry shortly.")
         404 -> AppError.NotFound(extractErrorMessage(body))
         else -> AppError.ServerError(status, extractErrorMessage(body))
     }

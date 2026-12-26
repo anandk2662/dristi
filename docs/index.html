@@ -6,7 +6,7 @@
   <title>Dristi — Sarvam AI With Real Access to Android</title>
   <meta
     name="description"
-    content="Dristi connects Sarvam AI models directly to Android — live voice commands, productive reminders, automatic & offline tasks, and interactive help across Indian languages. BYOK, zero backend."
+    content="Dristi connects Sarvam AI models directly to Android — live voice commands, productive reminders, automatic & offline tasks, Document AI, and interactive help in all Indian languages. BYOK, zero backend."
   />
   <meta property="og:title" content="Dristi — Sarvam AI With Real Access to Android" />
   <meta
@@ -28,6 +28,7 @@
   <div class="scroll-progress" id="scrollProgress" aria-hidden="true"></div>
   <div class="ambient-glow" aria-hidden="true"></div>
   <div class="grid-backdrop" aria-hidden="true"></div>
+  <div class="noise-overlay" aria-hidden="true"></div>
 
   <!-- Navigation -->
   <header class="nav-wrap">
@@ -44,11 +45,11 @@
       </a>
 
       <div class="nav-links" id="navLinks">
+        <a href="#screenshots">Showcase</a>
         <a href="#pillars">Features</a>
         <a href="#languages">Languages</a>
         <a href="#how-it-works">How it works</a>
         <a href="#architecture">Architecture</a>
-        <a href="#screenshots">App UI</a>
         <a href="#install">Download</a>
       </div>
 
@@ -89,7 +90,7 @@
   </header>
 
   <main id="top">
-    <!-- Hero (wide asymmetric split) -->
+    <!-- Hero: Wide asymmetric split + React Bits–inspired 3D Card Swap deck of REAL cropped screenshots -->
     <section class="hero-band">
       <div class="hero container">
         <div class="hero-copy reveal">
@@ -105,8 +106,8 @@
 
           <p class="hero-subtitle">
             Control your phone with <strong>live voice commands</strong>, set <strong>productive reminders</strong>,
-            run <strong>automatic &amp; offline tasks</strong>, and get <strong>live interactive help</strong> —
-            naturally in all Indian languages. You give it a key. It gives you a phone that listens and acts.
+            run <strong>automatic &amp; offline tasks</strong>, parse documents with <strong>Document AI</strong>,
+            and get <strong>live interactive help</strong> — naturally in all Indian languages.
           </p>
 
           <div class="hero-ctas">
@@ -116,8 +117,8 @@
               </svg>
               Download Test APK
             </a>
-            <a class="btn btn-secondary btn-lg" href="#how-it-works">
-              Explore how it works
+            <a class="btn btn-secondary btn-lg" href="#screenshots">
+              View live captures
             </a>
           </div>
 
@@ -127,8 +128,8 @@
               <span>Consent-gated device actions</span>
             </div>
             <div class="proof-item">
-              <strong>11 Indic Languages</strong>
-              <span>Auto-detected live voice</span>
+              <strong>23 Doc / 11 Voice</strong>
+              <span>Indian languages supported</span>
             </div>
             <div class="proof-item">
               <strong>0 Servers</strong>
@@ -137,102 +138,91 @@
           </div>
         </div>
 
-        <!-- Interactive Hero Device Showcase -->
-        <div class="hero-visual reveal" data-delay="120">
+        <!-- React Bits Card Swap 3D Interactive Stack -->
+        <div class="hero-deck-wrap reveal" data-delay="120">
           <div class="orb-ring" aria-hidden="true"></div>
-
-          <div class="float-chip float-chip-top" aria-hidden="true">
-            <span class="pulse-dot"></span>
-            <span id="demoFloatTop">saaras:v4 · Auto language</span>
+          <div class="card-swap" id="cardSwap" aria-label="Interactive stack of Dristi app screenshots">
+            <figure class="swap-card" data-slot="0" data-lb-index="0">
+              <img src="screenshots/lively-kannada-listening.jpg" alt="Dristi Lively live listening in Kannada" />
+              <figcaption>
+                <span class="swap-badge">Live Voice · Kannada</span>
+                <strong>Hands-free Lively session</strong>
+              </figcaption>
+            </figure>
+            <figure class="swap-card" data-slot="1" data-lb-index="1">
+              <img src="screenshots/chat-alarm-tool-te.jpg" alt="Telugu voice command executing set_alarm tool in 76ms" />
+              <figcaption>
+                <span class="swap-badge">Tool Call · 76 ms</span>
+                <strong>Telugu command → Alarm set</strong>
+              </figcaption>
+            </figure>
+            <figure class="swap-card" data-slot="2" data-lb-index="2">
+              <img src="screenshots/chat-alarm-tool-en.jpg" alt="English alarm tool trace showing JSON arguments and result" />
+              <figcaption>
+                <span class="swap-badge">Tool Call · 36 ms</span>
+                <strong>Inspectable JSON tool trace</strong>
+              </figcaption>
+            </figure>
+            <figure class="swap-card" data-slot="3" data-lb-index="3">
+              <img src="screenshots/lively-telugu-capabilities.jpg" alt="Dristi speaking Telugu explaining phone capabilities" />
+              <figcaption>
+                <span class="swap-badge">Live Voice · Telugu</span>
+                <strong>Native-language spoken replies</strong>
+              </figcaption>
+            </figure>
+            <figure class="swap-card" data-slot="4" data-lb-index="4">
+              <img src="screenshots/permissions.png" alt="Granular two-layer Android and tool permissions screen" />
+              <figcaption>
+                <span class="swap-badge">Consent Gate</span>
+                <strong>Two-layer permission control</strong>
+              </figcaption>
+            </figure>
           </div>
-
-          <div class="phone-shell">
-            <div class="phone-notch" aria-hidden="true"></div>
-            <div class="phone-header">
-              <img
-                src="assets/dristi-logo-dark.png"
-                data-logo-dark="assets/dristi-logo-dark.png"
-                data-logo-light="assets/dristi-logo-light.png"
-                alt=""
-                class="phone-avatar"
-              />
-              <div>
-                <div class="phone-title">Dristi Lively</div>
-                <div class="phone-status" id="demoState">Speaking · hi-IN (auto)</div>
-              </div>
-              <button
-                class="mode-toggle"
-                id="demoModeToggle"
-                type="button"
-                aria-label="Switch display script mode"
-              >
-                Native
-              </button>
-            </div>
-
-            <div class="phone-chat" id="demoChat">
-              <div class="bubble bubble-user">
-                <span class="bubble-label" id="demoUserLabel">Voice command · hi-IN</span>
-                <p id="demoUserText">कल सुबह सात बजे का अलार्म लगा दो</p>
-              </div>
-
-              <div class="trace-card" id="demoTrace">
-                <div class="trace-head">
-                  <span class="trace-dot"></span>
-                  <span>Android Action · Allowed</span>
-                </div>
-                <code class="trace-code">set_alarm({ hour: 7, minute: 0 }) → OK</code>
-              </div>
-
-              <div class="bubble bubble-assistant">
-                <span class="bubble-label">Dristi · <span id="demoVoiceTag">TTS: hi-IN</span></span>
-                <p id="demoAssistantText">जी, मैंने कल सुबह 7:00 बजे का अलार्म लगा दिया है।</p>
-                <p class="bubble-extra" id="demoExtraNote" hidden>
-                  Alarm scheduled via Android Clock intent. Audio speaks Hindi while screen shows English transliteration.
-                </p>
-              </div>
-            </div>
-
-            <div class="phone-voice-bar">
-              <div class="waveform" id="demoWaveform" aria-hidden="true">
-                <span></span><span></span><span></span><span></span><span></span>
-                <span></span><span></span><span></span><span></span><span></span>
-              </div>
-              <div class="phone-bar-caption">
-                <span id="demoCaption">bulbul:v4-flash · Live voice</span>
-                <button type="button" class="link-mini" id="demoNextTurn">Next example →</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="float-chip float-chip-bottom" aria-hidden="true">
-            <span class="chip-check">✓</span>
-            <span id="demoFloatBottom">Permission gate passed</span>
+          <div class="deck-controls">
+            <button type="button" class="deck-btn" id="deckPrev" aria-label="Previous screenshot">←</button>
+            <span class="deck-status" id="deckStatus">1 / 5 · Click card or drag</span>
+            <button type="button" class="deck-btn" id="deckNext" aria-label="Next screenshot">→</button>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Full-bleed Indian Languages Ribbon -->
+    <!-- Full-bleed Ambient Dual-Row Infinite Showcase Marquee (Framer / Aceternity Parallax Feel) -->
+    <section class="marquee-band" aria-label="Live app screenshot reel">
+      <div class="marquee-track marquee-left" id="marqueeRowA"></div>
+    </section>
+
+    <!-- All Indian Languages Ribbon + Interactive Dual-Script Preview -->
     <section id="languages" class="lang-band">
       <div class="container lang-inner reveal">
         <div class="lang-copy">
           <span class="eyebrow">All Indian Languages</span>
-          <h2>Speak naturally. Switch mid-conversation.</h2>
+          <h2>Speak naturally. Switch scripts anytime.</h2>
           <p>
-            Click any language below to preview a live voice command inside the phone demo — Dristi auto-detects
-            what you speak using <code>saaras:v4</code> and responds via <code>bulbul:v4-flash</code> / <code>v3</code>.
+            Dristi auto-detects spoken Indian languages with <code>saaras:v4</code>, replies via
+            <code>bulbul:v4-flash</code> / <code>v3</code>, and supports <strong>23 languages</strong> in
+            Document AI. Tap any language to preview its live dual-script output.
           </p>
+          <div class="lang-preview-card spotlight" id="langPreviewCard">
+            <div class="lp-head">
+              <span class="lp-tag" id="lpTag">hi-IN · Auto-detected</span>
+              <button type="button" class="mode-toggle" id="lpModeToggle">Native</button>
+            </div>
+            <p class="lp-user" id="lpUser">“कल सुबह सात बजे का अलार्म लगा दो”</p>
+            <code class="lp-tool" id="lpTool">set_alarm({ hour: 7, minute: 0 }) → Allowed</code>
+            <p class="lp-reply" id="lpReply">जी, मैंने कल सुबह 7:00 बजे का अलार्म लगा दिया है।</p>
+          </div>
         </div>
+
         <div class="lang-grid" id="langGrid" role="group" aria-label="Supported Indian languages">
           <button class="lang-pill active" type="button" data-demo="0"><strong>हिन्दी</strong><span>Hindi · hi-IN</span></button>
-          <button class="lang-pill" type="button" data-demo="1"><strong>தமிழ்</strong><span>Tamil · ta-IN</span></button>
-          <button class="lang-pill" type="button" data-demo="2"><strong>বাংলা</strong><span>Bengali · bn-IN</span></button>
-          <button class="lang-pill" type="button" data-demo="3"><strong>తెలుగు</strong><span>Telugu · te-IN</span></button>
-          <button class="lang-pill" type="button" data-demo="4"><strong>English</strong><span>India · en-IN</span></button>
-          <button class="lang-pill" type="button" data-demo="5"><strong>मराठी</strong><span>Marathi · mr-IN</span></button>
-          <button class="lang-pill" type="button" data-demo="6"><strong>ગુજરાતી</strong><span>Gujarati · gu-IN</span></button>
-          <button class="lang-pill" type="button" data-demo="7"><strong>ಕನ್ನಡ</strong><span>Kannada · kn-IN</span></button>
+          <button class="lang-pill" type="button" data-demo="1"><strong>ಕನ್ನಡ</strong><span>Kannada · kn-IN</span></button>
+          <button class="lang-pill" type="button" data-demo="2"><strong>తెలుగు</strong><span>Telugu · te-IN</span></button>
+          <button class="lang-pill" type="button" data-demo="3"><strong>தமிழ்</strong><span>Tamil · ta-IN</span></button>
+          <button class="lang-pill" type="button" data-demo="4"><strong>বাংলা</strong><span>Bengali · bn-IN</span></button>
+          <button class="lang-pill" type="button" data-demo="5"><strong>English</strong><span>India · en-IN</span></button>
+          <button class="lang-pill" type="button" data-demo="6"><strong>मराठी</strong><span>Marathi · mr-IN</span></button>
+          <button class="lang-pill" type="button" data-demo="7"><strong>ગુજરાતી</strong><span>Gujarati · gu-IN</span></button>
           <button class="lang-pill" type="button" data-demo="8"><strong>മലയാളം</strong><span>Malayalam · ml-IN</span></button>
           <button class="lang-pill" type="button" data-demo="9"><strong>ਪੰਜਾਬੀ</strong><span>Punjabi · pa-IN</span></button>
           <button class="lang-pill" type="button" data-demo="10"><strong>ଓଡ଼ିଆ</strong><span>Odia · or/od-IN</span></button>
@@ -240,446 +230,373 @@
       </div>
     </section>
 
-    <!-- 3 Core Pillars (Directly mirrors user's 3 highlights) -->
-    <section id="pillars" class="section container">
+    <!-- Full Interactive App Gallery — Aceternity Focus Cards + 3D Tilt + Glare + Category Filter -->
+    <section id="screenshots" class="section container">
       <div class="section-head-split reveal">
         <div>
-          <span class="eyebrow">Core Pillars</span>
-          <h2>An assistant that listens, remembers, and actually operates your phone.</h2>
+          <span class="eyebrow">App Showcase · 13 Real Captures</span>
+          <h2>Cropped edge-to-edge. Pure OLED interface.</h2>
         </div>
         <p>
-          Rather than wrapping a chatbot in a web view, Dristi is built natively in Kotlin and Jetpack Compose so
-          Sarvam's models integrate safely with Android hardware, intents, scheduling, and notifications.
+          Hover any card for 3D depth &amp; focus dimming inspired by Aceternity UI and React Bits.
+          Filter by feature or click any capture to inspect it full-size.
         </p>
       </div>
 
-      <div class="pillars-grid">
-        <article class="pillar-card spotlight reveal">
-          <div class="pillar-top">
-            <span class="card-index">01</span>
-            <span class="mini-tag">Android Access</span>
-          </div>
-          <h3>Sarvam models with real Android access</h3>
-          <p>
-            Give <code>sarvam-105b</code> direct, permission-gated access to alarms, timers, Do Not Disturb,
-            volume levels, active notifications, contacts, call logs, SMS, and system settings.
-          </p>
-          <div class="mini-ui">
-            <div class="mini-row"><span>Alarms &amp; timers</span><span class="mini-switch on"></span></div>
-            <div class="mini-row"><span>Do Not Disturb</span><span class="mini-switch on"></span></div>
-            <div class="mini-row"><span>Send SMS</span><span class="mini-switch off"></span></div>
-          </div>
-        </article>
+      <div class="filter-bar reveal" role="tablist" aria-label="Filter app screenshots">
+        <button class="filter-chip active" type="button" data-filter="all">All (13)</button>
+        <button class="filter-chip" type="button" data-filter="voice">Live Voice &amp; Lively</button>
+        <button class="filter-chip" type="button" data-filter="tools">Tool Execution</button>
+        <button class="filter-chip" type="button" data-filter="chat">Reasoning &amp; Chat</button>
+        <button class="filter-chip" type="button" data-filter="permissions">Permissions</button>
+      </div>
 
-        <article class="pillar-card spotlight reveal" data-delay="80">
-          <div class="pillar-top">
-            <span class="card-index">02</span>
-            <span class="mini-tag">Live Voice</span>
-          </div>
-          <h3>Hands-free live voice commands</h3>
-          <p>
-            Talk continuously with <code>saaras:v4</code> realtime STT, VAD turn detection,
-            <code>sarvam-105b-conversations</code>, and <code>bulbul:v4-flash</code> / <code>v3</code> TTS —
-            with barge-in interruption, custom voice tuning, and cached previews.
-          </p>
-          <div class="mini-ui mini-ui-voice">
-            <div class="mini-wave" aria-hidden="true">
-              <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
-            </div>
-            <div class="mini-voice-meta">
-              <span>VAD active</span>
-              <span>Native / EN text</span>
-            </div>
-          </div>
-        </article>
-
-        <article class="pillar-card spotlight reveal" data-delay="160">
-          <div class="pillar-top">
-            <span class="card-index">03</span>
-            <span class="mini-tag">Productivity</span>
-          </div>
-          <h3>Reminders, automatic tasks &amp; interactive help</h3>
-          <p>
-            Schedule recurring routines with Android <code>WorkManager</code> that survive reboots, execute
-            offline-safe tools without internet, query local documents, and get real-time spoken guidance.
-          </p>
-          <div class="mini-ui">
-            <div class="mini-task"><span class="task-dot"></span><span>07:00 · Morning summary &amp; unmute</span></div>
-            <div class="mini-task"><span class="task-dot"></span><span>22:30 · Enable DND (offline)</span></div>
-          </div>
-        </article>
+      <div class="focus-grid" id="focusGrid">
+        <!-- Populated cleanly from script.js using all 13 cropped screenshots -->
       </div>
     </section>
 
-    <!-- Expanded Capabilities Bento Grid -->
-    <section class="section-band">
+    <!-- 3 Core Pillars -->
+    <section id="pillars" class="section-band">
       <div class="container">
         <div class="section-head-split reveal">
           <div>
-            <span class="eyebrow">Full Stack on Device</span>
-            <h2>Everything an AI phone agent needs — minus the cloud backend.</h2>
+            <span class="eyebrow">Core Pillars</span>
+            <h2>An assistant that listens, remembers, and actually operates your phone.</h2>
           </div>
           <p>
-            Every screen, database, permission check, and audio pipeline runs directly on your Android device.
+            Built natively in Kotlin and Jetpack Compose so Sarvam's models integrate safely with Android
+            hardware, intents, scheduling, documents, and notifications.
           </p>
         </div>
 
-        <div class="bento-grid">
-          <article class="bento-card bento-span-2 spotlight reveal">
-            <div class="bento-badge">Live Voice &amp; Lively Mode</div>
-            <h3>Continuous voice &amp; camera-ready interactive help</h3>
+        <div class="pillars-grid">
+          <article class="pillar-card spotlight reveal">
+            <div class="pillar-top">
+              <span class="card-index">01</span>
+              <span class="mini-tag">Android Access</span>
+            </div>
+            <h3>Sarvam models with real Android access</h3>
             <p>
-              Launch Lively for real-time audio conversations with instant interruption (AEC-backed barge-in),
-              switch between <code>bulbul:v4-flash</code> and <code>bulbul:v3</code> models, fine-tune pace/pitch/loudness,
-              preview cached voices offline, and pair voice with the back-camera preview.
+              Give <code>sarvam-105b</code> direct, permission-gated access to alarms, timers, Do Not Disturb,
+              volume levels, notifications, contacts, call logs, SMS, and system settings.
             </p>
-            <div class="chip-row">
-              <span class="chip">saaras:v4</span>
-              <span class="chip">sarvam-105b-conversations</span>
-              <span class="chip">bulbul:v4-flash</span>
-              <span class="chip">bulbul:v3</span>
-              <span class="chip">Room preview cache</span>
+            <div class="mini-ui">
+              <div class="mini-row"><span>Alarms &amp; timers</span><span class="mini-switch on"></span></div>
+              <div class="mini-row"><span>Do Not Disturb</span><span class="mini-switch on"></span></div>
+              <div class="mini-row"><span>Send SMS</span><span class="mini-switch off"></span></div>
             </div>
           </article>
 
-          <article class="bento-card spotlight reveal" data-delay="60">
-            <div class="bento-badge">Dual-Script Output</div>
-            <h3>Voice in native. Text your way.</h3>
+          <article class="pillar-card spotlight reveal" data-delay="80">
+            <div class="pillar-top">
+              <span class="card-index">02</span>
+              <span class="mini-tag">Live Voice</span>
+            </div>
+            <h3>Hands-free live voice commands</h3>
             <p>
-              Keep STT and spoken audio in the user's spoken Indian language while toggling screen text between
-              native script and English transliteration with helpful extra notes.
+              Talk continuously with <code>saaras:v4</code> realtime STT, VAD turn detection,
+              <code>sarvam-105b-conversations</code>, and <code>bulbul:v4-flash</code> / <code>v3</code> TTS —
+              with barge-in interruption, custom voice tuning, and Room-cached previews.
             </p>
-          </article>
-
-          <article class="bento-card spotlight reveal">
-            <div class="bento-badge">Scheduled &amp; Offline</div>
-            <h3>Routines that run on their own</h3>
-            <p>
-              One-time, daily, weekly, or interval tasks stored in Room with boot recovery and an offline
-              tool allowlist for actions that need zero network.
-            </p>
-          </article>
-
-          <article class="bento-card spotlight reveal" data-delay="60">
-            <div class="bento-badge">Document AI</div>
-            <h3>Read, extract &amp; answer</h3>
-            <p>
-              Upload local PDFs or images straight to Sarvam's Document AI pipeline, poll results on-device,
-              cache extracted content in Room, and ask questions inside chat.
-            </p>
-          </article>
-
-          <article class="bento-card spotlight reveal" data-delay="120">
-            <div class="bento-badge">Thinking Traces</div>
-            <h3>Full transparency per turn</h3>
-            <p>
-              Expand collapsible reasoning blocks above replies and inspect every tool call's exact JSON
-              arguments, returned result, permission outcome, and latency in ms.
-            </p>
-          </article>
-
-          <article class="bento-card bento-span-2 spotlight reveal">
-            <div class="bento-badge">BYOK Privacy &amp; Consent</div>
-            <h3>Two-layer permissions &amp; Keystore-encrypted API key</h3>
-            <p>
-              Your Sarvam key is encrypted with <code>AndroidKeyStore</code> AES-256-GCM, backups are disabled
-              (<code>allowBackup=false</code>), cleartext HTTP is blocked, and logs automatically redact secrets.
-              Every sensitive tool checks both Android OS grants and Dristi's own switches.
-            </p>
-            <div class="chip-row">
-              <span class="chip">AES-256-GCM</span>
-              <span class="chip">allowBackup=false</span>
-              <span class="chip">ConfirmationCoordinator</span>
-              <span class="chip">0 Analytics</span>
+            <div class="mini-ui mini-ui-voice">
+              <div class="mini-wave" aria-hidden="true">
+                <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+              </div>
+              <div class="mini-voice-meta">
+                <span>VAD active</span>
+                <span>Native / EN text</span>
+              </div>
             </div>
           </article>
 
-          <article class="bento-card spotlight reveal" data-delay="60">
-            <div class="bento-badge">One-Shot Dictation</div>
-            <h3>Flexible mic input in Chat</h3>
+          <article class="pillar-card spotlight reveal" data-delay="160">
+            <div class="pillar-top">
+              <span class="card-index">03</span>
+              <span class="mini-tag">Productivity</span>
+            </div>
+            <h3>Reminders, automatic tasks &amp; interactive help</h3>
             <p>
-              Choose between fast on-device Android dictation, Google Speech, or Sarvam <code>saaras:v4</code>
-              right inside the chat composer.
+              Schedule recurring routines with Android <code>WorkManager</code> that survive reboots, execute
+              offline-safe tools without internet, parse/classify/split documents via Sarvam Vision, and get spoken help.
             </p>
+            <div class="mini-ui">
+              <div class="mini-task"><span class="task-dot"></span><span>07:00 · Morning summary &amp; unmute</span></div>
+              <div class="mini-task"><span class="task-dot"></span><span>22:30 · Enable DND (offline)</span></div>
+            </div>
           </article>
         </div>
+      </div>
+    </section>
+
+    <!-- Full Capabilities Bento Grid -->
+    <section class="section container">
+      <div class="section-head-split reveal">
+        <div>
+          <span class="eyebrow">Full Stack on Device</span>
+          <h2>Everything an AI phone agent needs — minus the cloud backend.</h2>
+        </div>
+        <p>Every screen, database, permission check, and audio pipeline runs straight on Android.</p>
+      </div>
+
+      <div class="bento-grid">
+        <article class="bento-card bento-span-2 spotlight reveal">
+          <div class="bento-badge">Live Voice &amp; Lively Mode</div>
+          <h3>Continuous voice &amp; camera-ready interactive help</h3>
+          <p>
+            Launch Lively for real-time audio conversations with AEC-backed barge-in, switch between
+            <code>bulbul:v4-flash</code> and <code>bulbul:v3</code> models, tune pace/pitch/loudness/temperature,
+            cache real voice previews inside Room, and pair voice with the back-camera preview.
+          </p>
+          <div class="chip-row">
+            <span class="chip">saaras:v4</span>
+            <span class="chip">sarvam-105b-conversations</span>
+            <span class="chip">bulbul:v4-flash</span>
+            <span class="chip">bulbul:v3</span>
+            <span class="chip">Room preview cache</span>
+          </div>
+        </article>
+
+        <article class="bento-card spotlight reveal" data-delay="60">
+          <div class="bento-badge">Document AI Suite</div>
+          <h3>Parse, Extract, Classify &amp; Split</h3>
+          <p>
+            Full Sarvam <code>/doc-ai/v1</code> pipeline on-device across 23 languages: Markdown/HTML/JSON parsing,
+            5 preset extract schemas, document classification, bundle splitting, camera scan &amp; Ask in Chat.
+          </p>
+        </article>
+
+        <article class="bento-card spotlight reveal">
+          <div class="bento-badge">Scheduled &amp; Offline</div>
+          <h3>Routines that run on their own</h3>
+          <p>
+            One-time, daily, weekly, or interval tasks stored in Room with boot recovery and an offline
+            tool allowlist for actions needing zero internet.
+          </p>
+        </article>
+
+        <article class="bento-card spotlight reveal" data-delay="60">
+          <div class="bento-badge">Thinking Traces</div>
+          <h3>Full transparency per turn</h3>
+          <p>
+            Expand collapsible reasoning blocks above replies and inspect every tool call's exact JSON
+            arguments, returned result, status badge, and execution latency in ms.
+          </p>
+        </article>
+
+        <article class="bento-card spotlight reveal" data-delay="120">
+          <div class="bento-badge">Dual-Script Output</div>
+          <h3>Voice native. Text your way.</h3>
+          <p>
+            Keep STT and spoken audio in your spoken Indian language while toggling screen text between
+            native script and English transliteration with extra notes.
+          </p>
+        </article>
+
+        <article class="bento-card bento-span-2 spotlight reveal">
+          <div class="bento-badge">BYOK Privacy &amp; Consent</div>
+          <h3>Two-layer permissions &amp; Keystore-encrypted API key</h3>
+          <p>
+            Your Sarvam key is encrypted with <code>AndroidKeyStore</code> AES-256-GCM, backups are disabled
+            (<code>allowBackup=false</code>), cleartext HTTP is blocked, and logs automatically redact secrets.
+            Every sensitive tool checks both Android OS grants and Dristi's own switches.
+          </p>
+          <div class="chip-row">
+            <span class="chip">AES-256-GCM</span>
+            <span class="chip">allowBackup=false</span>
+            <span class="chip">ConfirmationCoordinator</span>
+            <span class="chip">0 Analytics</span>
+          </div>
+        </article>
+
+        <article class="bento-card spotlight reveal" data-delay="60">
+          <div class="bento-badge">One-Shot Dictation</div>
+          <h3>Flexible mic input in Chat</h3>
+          <p>
+            Choose between on-device Android dictation, Google Speech, or Sarvam <code>saaras:v4</code>
+            right inside the chat composer.
+          </p>
+        </article>
       </div>
     </section>
 
     <!-- How It Works -->
-    <section id="how-it-works" class="section container">
-      <div class="section-head-split reveal">
-        <div>
-          <span class="eyebrow">How It Works</span>
-          <h2>Five clean steps from spoken command to device action.</h2>
-        </div>
-        <p>Click any step to inspect what runs locally on Android and what talks directly to Sarvam AI.</p>
-      </div>
-
-      <div class="flow-layout reveal">
-        <div class="flow-steps" role="tablist" aria-label="How Dristi works steps">
-          <button class="flow-step active" type="button" role="tab" aria-selected="true" data-step="0">
-            <span class="step-num">01</span>
-            <span>
-              <strong>Speak or type in any Indian language</strong>
-              <small>Continuous AudioRecord, dictation, or text composer</small>
-            </span>
-          </button>
-          <button class="flow-step" type="button" role="tab" aria-selected="false" data-step="1">
-            <span class="step-num">02</span>
-            <span>
-              <strong>Auto-detect &amp; transcribe live</strong>
-              <small>Saaras v4 WebSocket with server VAD endpointing</small>
-            </span>
-          </button>
-          <button class="flow-step" type="button" role="tab" aria-selected="false" data-step="2">
-            <span class="step-num">03</span>
-            <span>
-              <strong>Reason &amp; plan with context</strong>
-              <small>Sarvam 105B with full Room conversation history</small>
-            </span>
-          </button>
-          <button class="flow-step" type="button" role="tab" aria-selected="false" data-step="3">
-            <span class="step-num">04</span>
-            <span>
-              <strong>Verify consent &amp; run Android tool</strong>
-              <small>OS grant + tool switch + confirmation gate</small>
-            </span>
-          </button>
-          <button class="flow-step" type="button" role="tab" aria-selected="false" data-step="4">
-            <span class="step-num">05</span>
-            <span>
-              <strong>Speak back, schedule &amp; save</strong>
-              <small>Bulbul TTS playback, WorkManager &amp; Room sync</small>
-            </span>
-          </button>
-        </div>
-
-        <div class="flow-panel spotlight" id="flowPanel" role="tabpanel">
-          <div class="flow-panel-tag" id="flowTag">Step 01 · Input Layer</div>
-          <h3 id="flowTitle">Speak naturally — continuous or one-shot</h3>
-          <p id="flowDesc">
-            Tap the mic for continuous live voice sessions captured via native AudioRecord
-            (16 kHz mono PCM16, 20 ms chunks) with optional Acoustic Echo Cancellation, use one-shot dictation
-            inside the chat composer, or type in any script.
-          </p>
-          <div class="flow-code-box">
-            <code id="flowCode">AudioRecord (VOICE_RECOGNITION / AEC) → 640 B PCM16 chunks @ 20 ms</code>
+    <section id="how-it-works" class="section-band">
+      <div class="container">
+        <div class="section-head-split reveal">
+          <div>
+            <span class="eyebrow">How It Works</span>
+            <h2>Five clean steps from spoken command to device action.</h2>
           </div>
-          <div class="flow-progress-dots" id="flowDots" aria-hidden="true">
-            <span class="active"></span><span></span><span></span><span></span><span></span>
+          <p>Click any step to inspect what runs locally on Android and what talks directly to Sarvam AI.</p>
+        </div>
+
+        <div class="flow-layout reveal">
+          <div class="flow-steps" role="tablist" aria-label="How Dristi works steps">
+            <button class="flow-step active" type="button" role="tab" aria-selected="true" data-step="0">
+              <span class="step-num">01</span>
+              <span>
+                <strong>Speak or type in any Indian language</strong>
+                <small>Continuous AudioRecord, dictation, or text composer</small>
+              </span>
+            </button>
+            <button class="flow-step" type="button" role="tab" aria-selected="false" data-step="1">
+              <span class="step-num">02</span>
+              <span>
+                <strong>Auto-detect &amp; transcribe live</strong>
+                <small>Saaras v4 WebSocket with server VAD endpointing</small>
+              </span>
+            </button>
+            <button class="flow-step" type="button" role="tab" aria-selected="false" data-step="2">
+              <span class="step-num">03</span>
+              <span>
+                <strong>Reason &amp; plan with context</strong>
+                <small>Sarvam 105B with full Room conversation history</small>
+              </span>
+            </button>
+            <button class="flow-step" type="button" role="tab" aria-selected="false" data-step="3">
+              <span class="step-num">04</span>
+              <span>
+                <strong>Verify consent &amp; run Android tool</strong>
+                <small>OS grant + tool switch + confirmation gate</small>
+              </span>
+            </button>
+            <button class="flow-step" type="button" role="tab" aria-selected="false" data-step="4">
+              <span class="step-num">05</span>
+              <span>
+                <strong>Speak back, schedule &amp; save</strong>
+                <small>Bulbul TTS playback, WorkManager &amp; Room sync</small>
+              </span>
+            </button>
+          </div>
+
+          <div class="flow-panel spotlight" id="flowPanel" role="tabpanel">
+            <div class="flow-panel-tag" id="flowTag">Step 01 · Input Layer</div>
+            <h3 id="flowTitle">Speak naturally — continuous or one-shot</h3>
+            <p id="flowDesc">
+              Tap the mic for continuous live voice sessions captured via native AudioRecord
+              (16 kHz mono PCM16, 20 ms chunks) with optional Acoustic Echo Cancellation, use one-shot dictation
+              inside the chat composer, or type in any script.
+            </p>
+            <div class="flow-code-box">
+              <code id="flowCode">AudioRecord (VOICE_RECOGNITION / AEC) → 640 B PCM16 chunks @ 20 ms</code>
+            </div>
+            <div class="flow-progress-dots" id="flowDots" aria-hidden="true">
+              <span class="active"></span><span></span><span></span><span></span><span></span>
+            </div>
           </div>
         </div>
       </div>
     </section>
 
     <!-- Zero-Backend Architecture -->
-    <section id="architecture" class="section-band">
-      <div class="container">
-        <div class="section-head-split reveal">
-          <div>
-            <span class="eyebrow">Architecture</span>
-            <h2>No Python. No Node. No middleman server.</h2>
-          </div>
-          <p>
-            Single-module native Kotlin + Jetpack Compose (Material 3) talking straight to Sarvam AI over encrypted
-            HTTPS and WebSockets with your own key.
-          </p>
-        </div>
-
-        <div class="arch-card reveal">
-          <div class="arch-col">
-            <div class="arch-col-label">Your Android Phone</div>
-            <div class="arch-node">
-              <strong>Jetpack Compose UI</strong>
-              <span>Chat · Lively · Permissions · Tasks · Documents · Settings</span>
-            </div>
-            <div class="arch-node">
-              <strong>Voice &amp; Tool Engine</strong>
-              <span>VoiceSessionManager · ToolRegistry · ConfirmationCoordinator</span>
-            </div>
-            <div class="arch-node">
-              <strong>On-Device Databases &amp; Vault</strong>
-              <span>Room (Chat, Tasks, Docs, Previews) · DataStore · Keystore AES-256</span>
-            </div>
-            <div class="arch-node">
-              <strong>Native Android Hardware &amp; OS</strong>
-              <span>AudioRecord · AudioTrack · WorkManager · Camera · 12+ Tool APIs</span>
-            </div>
-          </div>
-
-          <div class="arch-bridge" aria-hidden="true">
-            <div class="arch-line"></div>
-            <div class="arch-pill">
-              <span class="pulse-dot"></span>
-              Direct TLS / WSS · BYOK
-            </div>
-            <div class="arch-line"></div>
-          </div>
-
-          <div class="arch-col">
-            <div class="arch-col-label">Sarvam AI Direct Endpoints</div>
-            <div class="arch-node">
-              <strong>Saaras v4 Realtime STT</strong>
-              <code>wss://api.sarvam.ai/speech-to-text-realtime/ws</code>
-            </div>
-            <div class="arch-node">
-              <strong>Sarvam 105B / Conversations</strong>
-              <code>POST https://api.sarvam.ai/v2/chat/completions</code>
-            </div>
-            <div class="arch-node">
-              <strong>Bulbul v4 Flash / v3 TTS</strong>
-              <code>wss://api.sarvam.ai/text-to-speech/ws</code>
-            </div>
-            <div class="arch-node">
-              <strong>Document AI Pipeline</strong>
-              <span>Async upload, job polling &amp; extraction straight from Android</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="stack-row reveal">
-          <span class="stack-pill">Kotlin</span>
-          <span class="stack-pill">Jetpack Compose · M3</span>
-          <span class="stack-pill">Coroutines &amp; StateFlow</span>
-          <span class="stack-pill">Room</span>
-          <span class="stack-pill">DataStore</span>
-          <span class="stack-pill">WorkManager</span>
-          <span class="stack-pill">Ktor + OkHttp WebSockets</span>
-          <span class="stack-pill">Android Keystore</span>
-        </div>
-      </div>
-    </section>
-
-    <!-- Screenshots Gallery (scroll-snap on mobile, 4-col grid on desktop) -->
-    <section id="screenshots" class="section container">
+    <section id="architecture" class="section container">
       <div class="section-head-split reveal">
         <div>
-          <span class="eyebrow">Inside the App</span>
-          <h2>Pure OLED monochrome design, zero clutter.</h2>
+          <span class="eyebrow">Architecture</span>
+          <h2>No Python. No Node. No middleman server.</h2>
         </div>
-        <p>Real captures from the Android build. Click any screen to open it full-size, or swipe horizontally on mobile.</p>
+        <p>
+          Single-module native Kotlin + Jetpack Compose (Material 3) talking straight to Sarvam AI over encrypted
+          HTTPS and WebSockets with your own key.
+        </p>
       </div>
 
-      <div class="shots-track">
-        <figure class="shot-card reveal" data-index="0" tabindex="0" role="button" aria-label="View Chat with tools screenshot">
-          <div class="shot-frame">
-            <img src="screenshots/chat-tools.png" alt="Dristi chat screen listing available device tools" loading="lazy" />
+      <div class="arch-card reveal">
+        <div class="arch-col">
+          <div class="arch-col-label">Your Android Phone</div>
+          <div class="arch-node">
+            <strong>Jetpack Compose UI</strong>
+            <span>Chat · Lively · Permissions · Tasks · Documents · Settings</span>
           </div>
-          <figcaption>
-            <strong>Chat with tools</strong>
-            <span>Markdown answers &amp; callable Android actions</span>
-          </figcaption>
-        </figure>
-
-        <figure class="shot-card reveal" data-delay="70" data-index="1" tabindex="0" role="button" aria-label="View Reasoning and answer screenshot">
-          <div class="shot-frame">
-            <img src="screenshots/chat-thought.png" alt="Dristi reasoning dropdown above final answer" loading="lazy" />
+          <div class="arch-node">
+            <strong>Voice &amp; Tool Engine</strong>
+            <span>VoiceSessionManager · ToolRegistry · ConfirmationCoordinator</span>
           </div>
-          <figcaption>
-            <strong>Reasoning + answer</strong>
-            <span>Collapsible thinking trace before replies</span>
-          </figcaption>
-        </figure>
-
-        <figure class="shot-card reveal" data-delay="140" data-index="2" tabindex="0" role="button" aria-label="View Permissions screenshot">
-          <div class="shot-frame">
-            <img src="screenshots/permissions.png" alt="Dristi granular Android and tool permissions screen" loading="lazy" />
+          <div class="arch-node">
+            <strong>On-Device Databases &amp; Vault</strong>
+            <span>Room (Chat, Tasks, Docs, Previews) · DataStore · Keystore AES-256</span>
           </div>
-          <figcaption>
-            <strong>Two-layer permissions</strong>
-            <span>OS grants + individual tool consent switches</span>
-          </figcaption>
-        </figure>
-
-        <figure class="shot-card reveal" data-delay="210" data-index="3" tabindex="0" role="button" aria-label="View Tool list screenshot">
-          <div class="shot-frame">
-            <img src="screenshots/chat-tool-list.png" alt="Dristi tool execution list and traces" loading="lazy" />
+          <div class="arch-node">
+            <strong>Native Android Hardware &amp; OS</strong>
+            <span>AudioRecord · AudioTrack · WorkManager · Camera · 12+ Tool APIs</span>
           </div>
-          <figcaption>
-            <strong>Tool execution list</strong>
-            <span>Arguments, results &amp; live status trace</span>
-          </figcaption>
-        </figure>
-      </div>
-    </section>
-
-    <!-- Roadmap -->
-    <section class="section-band">
-      <div class="container">
-        <div class="section-head-split reveal">
-          <div>
-            <span class="eyebrow">Roadmap</span>
-            <h2>Shipping fast from preview to full AI phone OS layer.</h2>
-          </div>
-          <p>Core voice, scheduling, and document pipelines are live on <code>finaldestination</code> — with vision and sandboxed automation up next.</p>
         </div>
 
-        <div class="roadmap-grid reveal">
-          <div class="roadmap-col">
-            <h3>Shipped in <code>finaldestination</code></h3>
-            <ul class="roadmap-list done">
-              <li><span class="check">✓</span><span><strong>Live voice commands</strong> — Saaras v4 STT, Sarvam 105B Conversations &amp; Bulbul v4/v3 TTS</span></li>
-              <li><span class="check">✓</span><span><strong>All 11 Indian languages</strong> — auto-detection + native / English transliterated output</span></li>
-              <li><span class="check">✓</span><span><strong>Reminders &amp; automatic tasks</strong> — WorkManager, boot recovery &amp; offline tool allowlist</span></li>
-              <li><span class="check">✓</span><span><strong>Lively interactive mode</strong> — voice customization, Room-cached previews, AEC barge-in &amp; camera preview</span></li>
-              <li><span class="check">✓</span><span><strong>Documents &amp; Keystore vault</strong> — Sarvam Document AI + AES-256-GCM BYOK storage</span></li>
-            </ul>
+        <div class="arch-bridge" aria-hidden="true">
+          <div class="arch-line"></div>
+          <div class="arch-pill">
+            <span class="pulse-dot"></span>
+            Direct TLS / WSS · BYOK
           </div>
-          <div class="roadmap-col">
-            <h3>Exploring next</h3>
-            <ul class="roadmap-list next">
-              <li><span class="ring"></span><span><strong>On-device vision detection</strong> — MediaPipe / YOLO frame processor hooks ready</span></li>
-              <li><span class="ring"></span><span><strong>Document scanner UI</strong> — ML Kit scanner &amp; crop flow extension points</span></li>
-              <li><span class="ring"></span><span><strong>Isolated shell container</strong> — sandboxed local automation experiments</span></li>
-              <li><span class="ring"></span><span><strong>More surprises</strong> — keeping the best ideas under wraps</span></li>
-            </ul>
+          <div class="arch-line"></div>
+        </div>
+
+        <div class="arch-col">
+          <div class="arch-col-label">Sarvam AI Direct Endpoints</div>
+          <div class="arch-node">
+            <strong>Saaras v4 Realtime STT</strong>
+            <code>wss://api.sarvam.ai/speech-to-text-realtime/ws</code>
+          </div>
+          <div class="arch-node">
+            <strong>Sarvam 105B / Conversations</strong>
+            <code>POST https://api.sarvam.ai/v2/chat/completions</code>
+          </div>
+          <div class="arch-node">
+            <strong>Bulbul v4 Flash / v3 TTS</strong>
+            <code>wss://api.sarvam.ai/text-to-speech/ws</code>
+          </div>
+          <div class="arch-node">
+            <strong>Document AI (/doc-ai/v1)</strong>
+            <code>parse · extract · classify · split (23 languages)</code>
           </div>
         </div>
       </div>
     </section>
 
     <!-- Install / Download -->
-    <section id="install" class="section container">
-      <div class="install-card spotlight reveal">
-        <div class="install-copy">
-          <span class="eyebrow">Try the Test APK</span>
-          <h2>Run Dristi on your Android phone in minutes.</h2>
-          <p>
-            Early preview debug build for Android 10 or newer. Download the APK straight from GitHub, paste your
-            Sarvam API key, enable only the permissions you trust, and start speaking.
-          </p>
-          <div class="install-actions">
-            <a
-              class="btn btn-primary btn-lg"
-              href="https://github.com/pheww190/dristi/raw/finaldestination/android/buildcache/apk2.apk"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Download latest APK (apk2)
-            </a>
-            <a
-              class="btn btn-secondary btn-lg"
-              href="https://github.com/pheww190/dristi/raw/finaldestination/android/buildcache/app-debug.apk"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              app-debug.apk
-            </a>
+    <section id="install" class="section-band">
+      <div class="container">
+        <div class="install-card spotlight reveal">
+          <div class="install-copy">
+            <span class="eyebrow">Try the Test APK</span>
+            <h2>Run Dristi on your Android phone in minutes.</h2>
+            <p>
+              Early preview debug build for Android 10 or newer. Download the APK straight from GitHub, paste your
+              Sarvam API key, enable only the permissions you trust, and start speaking.
+            </p>
+            <div class="install-actions">
+              <a
+                class="btn btn-primary btn-lg"
+                href="https://github.com/pheww190/dristi/raw/finaldestination/android/buildcache/apk2.apk"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Download latest APK (apk2)
+              </a>
+              <a
+                class="btn btn-secondary btn-lg"
+                href="https://github.com/pheww190/dristi/raw/finaldestination/android/buildcache/app-debug.apk"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                app-debug.apk
+              </a>
+            </div>
+            <p class="install-note">
+              Build from source: clone <code>pheww190/dristi</code>, checkout <code>finaldestination</code>,
+              and run <code>./gradlew :app:assembleDebug</code> inside <code>android/</code>.
+            </p>
           </div>
-          <p class="install-note">
-            Build from source: clone <code>pheww190/dristi</code>, checkout <code>finaldestination</code>,
-            and run <code>./gradlew :app:assembleDebug</code> inside <code>android/</code>.
-          </p>
-        </div>
 
-        <ol class="install-steps">
-          <li><span>1</span><p>Download the APK (Android 10+) and allow installing from your browser or file manager.</p></li>
-          <li><span>2</span><p>Open Dristi → <strong>Settings → Profile → API key</strong> and paste your Sarvam AI key.</p></li>
-          <li><span>3</span><p>Open <strong>Permissions</strong> and switch on only the Android tools you want Dristi to access.</p></li>
-          <li><span>4</span><p>Pick your voice model, speaker, and barge-in mode in <strong>Lively</strong> (previews cache locally).</p></li>
-          <li><span>5</span><p>Start issuing live voice commands, setting reminders, running routines, or querying documents.</p></li>
-        </ol>
+          <ol class="install-steps">
+            <li><span>1</span><p>Download the APK (Android 10+) and allow installing from your browser or file manager.</p></li>
+            <li><span>2</span><p>Open Dristi → <strong>Settings → Profile → API key</strong> and paste your Sarvam AI key.</p></li>
+            <li><span>3</span><p>Open <strong>Permissions</strong> and switch on only the Android tools you want Dristi to access.</p></li>
+            <li><span>4</span><p>Pick your voice model, speaker, and barge-in mode in <strong>Lively</strong> (previews cache in Room).</p></li>
+            <li><span>5</span><p>Use live voice commands, scheduled reminders, offline routines, or Document AI.</p></li>
+          </ol>
+        </div>
       </div>
     </section>
   </main>
@@ -714,13 +631,17 @@
     </div>
   </footer>
 
-  <!-- Lightbox Modal -->
+  <!-- Full-size Lightbox Modal -->
   <div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="Screenshot preview">
     <button class="lightbox-close" id="lightboxClose" type="button" aria-label="Close preview">✕</button>
     <button class="lightbox-nav lightbox-prev" id="lightboxPrev" type="button" aria-label="Previous screenshot">‹</button>
     <figure class="lightbox-figure">
       <img id="lightboxImg" src="" alt="" />
-      <figcaption id="lightboxCaption"></figcaption>
+      <figcaption>
+        <strong id="lightboxTitle"></strong>
+        <span id="lightboxSub"></span>
+        <em id="lightboxCount"></em>
+      </figcaption>
     </figure>
     <button class="lightbox-nav lightbox-next" id="lightboxNext" type="button" aria-label="Next screenshot">›</button>
   </div>

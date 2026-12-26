@@ -184,10 +184,18 @@ fun DristiNavHost(
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             DocumentsScreen(
                 uiState = uiState,
+                onSelectLanguage = viewModel::selectLanguage,
+                onSelectParseFormat = viewModel::selectParseFormat,
                 onUploadDocument = viewModel::uploadDocument,
+                onScanBitmap = viewModel::scanDocumentBitmap,
                 onRetryDocument = viewModel::retryDocument,
                 onDeleteDocument = viewModel::deleteDocument,
                 onExtractFields = viewModel::extractFields,
+                onClassifyDocument = viewModel::classifyDocument,
+                onSplitDocument = viewModel::splitDocument,
+                parseExtractedFields = viewModel::parseExtractedFields,
+                parseClassifyResult = viewModel::parseClassifyResult,
+                parseSplitResult = viewModel::parseSplitResult,
                 onAskAboutDocument = { docId ->
                     pendingAttachDocId = docId
                     navController.popBackStack(DristiRoute.Chat.route, inclusive = false)
