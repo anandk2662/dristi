@@ -1,6 +1,7 @@
 package com.dristi.app.ui.chat
 
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -12,12 +13,16 @@ import com.dristi.app.data.chat.Conversation
 import com.dristi.app.data.chat.MessageStatus
 import com.dristi.app.data.chat.Role
 import com.dristi.app.data.chat.ToolCallRecord
+import com.dristi.app.data.documents.DocumentEntity
+import com.dristi.app.data.documents.DocumentRepository
+import com.dristi.app.data.documents.DocumentSource
+import com.dristi.app.data.documents.DocumentStatus
 import com.dristi.app.data.settings.SettingsRepository
-import com.dristi.app.data.voice.VoiceOutputMode
 import com.dristi.app.domain.chat.ChatEvent
 import com.dristi.app.domain.chat.ChatService
-import com.dristi.app.domain.voice.VoiceSessionManager
-import com.dristi.app.domain.voice.VoiceSessionSnapshot
+import com.dristi.app.domain.lively.SttEngine
+import com.dristi.app.platform.documents.DocumentPreprocessor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,6 +33,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class ChatUiState(
     val conversationId: String? = null,
@@ -37,12 +43,17 @@ data class ChatUiState(
     val input: String = "",
     val isSending: Boolean = false,
     val hasApiKey: Boolean = false,
+    val languageCode: String = SettingsRepository.DEFAULT_LANGUAGE,
+    val sttEngine: SttEngine = SttEngine.ANDROID_ON_DEVICE,
+    val isDictating: Boolean = false,
+    val dictationError: String? = null,
     val error: AppError? = null,
     val pendingReasoning: String? = null,
     val pendingToolCalls: List<ToolCallRecord> = emptyList(),
     val activeToolName: String? = null,
-    val voice: VoiceSessionSnapshot = VoiceSessionSnapshot(),
     val micPermissionDeniedBanner: Boolean = false,
+    val attachedDocument: DocumentEntity? = null,
+    val isAttachingDocument: Boolean = false,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -51,7 +62,8 @@ class ChatViewModel(
     private val chatRepository: ChatRepository,
     private val settingsRepository: SettingsRepository,
     private val chatService: ChatService,
-    private val voiceSessionManager: VoiceSessionManager? = null,
+    private val documentRepository: DocumentRepository? = null,
+    private val documentPreprocessor: DocumentPreprocessor? = null,
 ) : ViewModel() {
 
     private val activeConversationId = MutableStateFlow<String?>(null)
@@ -63,8 +75,20 @@ class ChatViewModel(
 
     init {
         viewModelScope.launch {
-            settingsRepository.apiKey.collectLatest { key ->
-                _uiState.update { it.copy(hasApiKey = key.isNotBlank()) }
+            settingsRepository.hasApiKey.collectLatest { hasKey ->
+                _uiState.update { it.copy(hasApiKey = hasKey) }
+            }
+        }
+
+        viewModelScope.launch {
+            settingsRepository.languageCode.collectLatest { code ->
+                _uiState.update { it.copy(languageCode = code) }
+            }
+        }
+
+        viewModelScope.launch {
+            settingsRepository.sttEngine.collectLatest { engine ->
+                _uiState.update { it.copy(sttEngine = engine) }
             }
         }
 
@@ -116,14 +140,6 @@ class ChatViewModel(
                     _uiState.update { it.copy(messages = messages) }
                 }
         }
-
-        voiceSessionManager?.let { manager ->
-            viewModelScope.launch {
-                manager.state.collectLatest { voiceSnapshot ->
-                    _uiState.update { it.copy(voice = voiceSnapshot) }
-                }
-            }
-        }
     }
 
     fun onInputChange(value: String) {
@@ -134,8 +150,45 @@ class ChatViewModel(
         _uiState.update { it.copy(input = text) }
     }
 
+    fun selectSttEngine(engine: SttEngine) {
+        _uiState.update { it.copy(sttEngine = engine, dictationError = null) }
+        viewModelScope.launch {
+            settingsRepository.setSttEngine(engine)
+        }
+    }
+
+    fun setDictating(active: Boolean) {
+        _uiState.update {
+            it.copy(
+                isDictating = active,
+                dictationError = if (active) null else it.dictationError,
+                micPermissionDeniedBanner = if (active) false else it.micPermissionDeniedBanner,
+            )
+        }
+    }
+
+    fun onDictationResult(text: String) {
+        val cleaned = text.trim()
+        if (cleaned.isEmpty()) return
+        _uiState.update { state ->
+            val current = state.input.trimEnd()
+            val updated = if (current.isEmpty()) cleaned else "$current $cleaned"
+            state.copy(
+                input = updated,
+                dictationError = null,
+            )
+        }
+    }
+
+    fun onDictationError(message: String) {
+        _uiState.update { it.copy(dictationError = message, isDictating = false) }
+    }
+
+    fun dismissDictationError() {
+        _uiState.update { it.copy(dictationError = null) }
+    }
+
     fun startNewChat() {
-        voiceSessionManager?.stop()
         sendJob?.cancel()
         activeConversationId.value = null
         _uiState.update {
@@ -155,7 +208,6 @@ class ChatViewModel(
 
     fun selectConversation(id: String) {
         if (id == activeConversationId.value) return
-        voiceSessionManager?.stop()
         sendJob?.cancel()
         val match = _uiState.value.conversations.find { it.id == id }
         activeConversationId.value = id
@@ -181,7 +233,6 @@ class ChatViewModel(
     fun deleteConversation(id: String) {
         viewModelScope.launch {
             if (activeConversationId.value == id) {
-                voiceSessionManager?.stop()
                 sendJob?.cancel()
                 _uiState.update { it.copy(isSending = false, error = null) }
             }
@@ -189,106 +240,65 @@ class ChatViewModel(
         }
     }
 
-    fun startVoiceSession() {
-        val manager = voiceSessionManager ?: return
-        sendJob?.cancel()
-        _uiState.update {
-            it.copy(
-                isSending = false,
-                error = null,
-                micPermissionDeniedBanner = false,
-            )
-        }
-        manager.start(
-            callbacks = object : VoiceSessionManager.TurnCallbacks {
-                override suspend fun onUserTurnFinalized(
-                    turnId: Long,
-                    text: String,
-                    languageCode: String?,
-                ): List<ChatMessage> {
-                    val conversationId = ensureActiveConversationId()
-                    chatRepository.appendMessage(
-                        conversationId = conversationId,
-                        role = Role.USER,
-                        content = text,
-                        status = MessageStatus.COMPLETE,
-                    )
-                    return chatRepository.getMessagesOnce(conversationId)
-                        .filter { it.status != MessageStatus.ERROR }
-                }
-
-                override suspend fun onAssistantReplyCompleted(
-                    turnId: Long,
-                    text: String,
-                    reasoning: String?,
-                ) {
-                    val conversationId = ensureActiveConversationId()
-                    chatRepository.appendMessage(
-                        conversationId = conversationId,
-                        role = Role.ASSISTANT,
-                        content = text,
-                        status = MessageStatus.COMPLETE,
-                        reasoning = reasoning,
-                    )
-                }
-
-                override suspend fun onAssistantReplyFailed(turnId: Long, error: AppError) {
-                    val conversationId = ensureActiveConversationId()
-                    chatRepository.appendMessage(
-                        conversationId = conversationId,
-                        role = Role.ASSISTANT,
-                        content = error.toUserMessage(appContext),
-                        status = MessageStatus.ERROR,
-                    )
-                }
-            },
-        )
-    }
-
-    fun stopVoiceSession() {
-        voiceSessionManager?.stop()
-    }
-
-    fun toggleVoiceOutputMode() {
-        val manager = voiceSessionManager ?: return
-        val next = if (_uiState.value.voice.outputMode == VoiceOutputMode.NATIVE) {
-            VoiceOutputMode.ENGLISH_TRANSLITERATED
-        } else {
-            VoiceOutputMode.NATIVE
-        }
-        manager.setOutputModeLive(next)
-        viewModelScope.launch {
-            settingsRepository.setOutputMode(next)
-        }
-    }
-
-    fun dismissVoiceBar() {
-        val manager = voiceSessionManager ?: return
-        if (_uiState.value.voice.state.isActive) {
-            manager.stop()
-        }
-        manager.resetToIdle()
-    }
-
     fun onMicPermissionDenied() {
-        _uiState.update { it.copy(micPermissionDeniedBanner = true) }
+        _uiState.update { it.copy(micPermissionDeniedBanner = true, isDictating = false) }
     }
 
     fun dismissMicPermissionBanner() {
         _uiState.update { it.copy(micPermissionDeniedBanner = false) }
     }
 
-    override fun onCleared() {
-        voiceSessionManager?.stop()
-        super.onCleared()
+    fun attachDocumentById(id: String) {
+        val repo = documentRepository ?: return
+        viewModelScope.launch {
+            val doc = withContext(Dispatchers.IO) { repo.getById(id) }
+            if (doc != null) {
+                _uiState.update { it.copy(attachedDocument = doc, dictationError = null) }
+            }
+        }
     }
 
-    private suspend fun ensureActiveConversationId(): String {
-        activeConversationId.value?.let { return it }
-        val created = chatRepository.createConversation()
-        activeConversationId.value = created.id
-        _uiState.update { it.copy(conversationId = created.id, title = created.title) }
-        return created.id
+    fun attachDocumentFromUri(uri: Uri) {
+        val repo = documentRepository ?: return
+        val preprocessor = documentPreprocessor ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAttachingDocument = true, dictationError = null) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val prepared = preprocessor.prepareFromUri(uri)
+                    repo.ingestAndParse(
+                        title = prepared.title,
+                        file = prepared.file,
+                        mimeType = prepared.mimeType,
+                        source = DocumentSource.PICKER,
+                    )
+                }
+            }
+            result.onSuccess { doc ->
+                if (doc.statusEnum() == DocumentStatus.FAILED) {
+                    _uiState.update {
+                        it.copy(
+                            attachedDocument = null,
+                            isAttachingDocument = false,
+                            dictationError = doc.error ?: "Failed to parse document",
+                        )
+                    }
+                } else {
+                    _uiState.update { it.copy(attachedDocument = doc, isAttachingDocument = false) }
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isAttachingDocument = false,
+                        dictationError = err.message ?: "Failed to attach document",
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearAttachedDocument() {
+        _uiState.update { it.copy(attachedDocument = null) }
     }
 
     fun sendMessage() {
@@ -346,8 +356,32 @@ class ChatViewModel(
     }
 
     private suspend fun runCompletion(conversationId: String, replacingMessageId: String?) {
-        val history = chatRepository.getMessagesOnce(conversationId)
+        val rawHistory = chatRepository.getMessagesOnce(conversationId)
             .filter { it.status != MessageStatus.ERROR && it.id != replacingMessageId }
+
+        val attachedDoc = _uiState.value.attachedDocument
+        val docMarkdown = attachedDoc?.markdown?.takeIf { it.isNotBlank() }?.take(MAX_DOC_CONTEXT_CHARS)
+        val history = if (attachedDoc != null && docMarkdown != null && rawHistory.isNotEmpty()) {
+            val lastIdx = rawHistory.indexOfLast { it.role == Role.USER }
+            if (lastIdx >= 0) {
+                val target = rawHistory[lastIdx]
+                val augmented = buildString {
+                    append("[Attached document: ")
+                    append(attachedDoc.title)
+                    append("]\n")
+                    append(docMarkdown)
+                    append("\n\n---\nUser question:\n")
+                    append(target.text)
+                }
+                rawHistory.toMutableList().apply {
+                    this[lastIdx] = target.copy(text = augmented)
+                }
+            } else {
+                rawHistory
+            }
+        } else {
+            rawHistory
+        }
 
         var targetMessageId: String? = replacingMessageId
         val streamBuffer = StringBuilder()
@@ -474,7 +508,8 @@ class ChatViewModel(
         private val chatRepository: ChatRepository,
         private val settingsRepository: SettingsRepository,
         private val chatService: ChatService,
-        private val voiceSessionManager: VoiceSessionManager? = null,
+        private val documentRepository: DocumentRepository? = null,
+        private val documentPreprocessor: DocumentPreprocessor? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -483,7 +518,12 @@ class ChatViewModel(
                 chatRepository,
                 settingsRepository,
                 chatService,
-                voiceSessionManager,
+                documentRepository,
+                documentPreprocessor,
             ) as T
+    }
+
+    private companion object {
+        const val MAX_DOC_CONTEXT_CHARS = 12_000
     }
 }

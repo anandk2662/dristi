@@ -2,11 +2,14 @@ package com.dristi.app.ui.chat
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +25,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -31,8 +35,13 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,8 +54,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -59,22 +71,28 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dristi.app.R
 import com.dristi.app.data.chat.MessageStatus
-import com.dristi.app.domain.voice.VoiceSessionState
+import com.dristi.app.data.voice.SttSessionFactory
+import com.dristi.app.domain.lively.SttEngine
+import com.dristi.app.domain.tools.ConfirmationCoordinator
+import com.dristi.app.platform.audio.OneShotDictation
 import com.dristi.app.ui.components.AssistantAvatar
+import com.dristi.app.ui.components.ConfirmDialog
 import com.dristi.app.ui.components.ErrorBanner
 import com.dristi.app.ui.components.MessageBubble
 import com.dristi.app.ui.components.ToolTraceDropdown
 import com.dristi.app.ui.components.TypingBubble
-import com.dristi.app.ui.components.VoiceSessionBar
 import com.dristi.app.ui.history.HistoryDrawerContent
 import com.dristi.app.ui.theme.DristiRadii
 import com.dristi.app.ui.theme.LocalIsDarkTheme
@@ -84,6 +102,9 @@ import kotlinx.coroutines.launch
 @Composable
 fun ChatScreen(
     uiState: ChatUiState,
+    sttSessionFactory: SttSessionFactory? = null,
+    apiKeyProvider: (suspend () -> String)? = null,
+    confirmationCoordinator: ConfirmationCoordinator? = null,
     onInputChange: (String) -> Unit,
     onSuggestionClick: (String) -> Unit,
     onSendClick: () -> Unit,
@@ -95,11 +116,15 @@ fun ChatScreen(
     onOpenPermissions: () -> Unit,
     onOpenScheduledTasks: () -> Unit,
     onOpenLively: () -> Unit,
+    onOpenDocuments: () -> Unit = {},
     onOpenSettings: () -> Unit,
-    onStartVoiceClick: () -> Unit = {},
-    onStopVoiceClick: () -> Unit = {},
-    onDismissVoiceBar: () -> Unit = {},
-    onToggleVoiceOutputMode: () -> Unit = {},
+    onAttachDocumentUri: (Uri) -> Unit = {},
+    onClearAttachedDocument: () -> Unit = {},
+    onSelectSttEngine: (SttEngine) -> Unit = {},
+    onSetDictating: (Boolean) -> Unit = {},
+    onDictationResult: (String) -> Unit = {},
+    onDictationError: (String) -> Unit = {},
+    onDismissDictationError: () -> Unit = {},
     onMicPermissionDenied: () -> Unit = {},
     onDismissMicPermissionBanner: () -> Unit = {},
 ) {
@@ -109,45 +134,84 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
-    val isVoiceActive = uiState.voice.state.isActive
-    val showVoiceBar = isVoiceActive || uiState.voice.state == VoiceSessionState.ERROR
+    val dictation = remember(context, sttSessionFactory, apiKeyProvider) {
+        OneShotDictation(
+            context = context,
+            sttSessionFactory = sttSessionFactory,
+            apiKeyProvider = apiKeyProvider,
+        )
+    }
+
+    val startDictation: () -> Unit = {
+        onSetDictating(true)
+        dictation.start(
+            engine = uiState.sttEngine,
+            languageCode = uiState.languageCode,
+            onResult = onDictationResult,
+            onError = onDictationError,
+            onFinished = { onSetDictating(false) },
+        )
+    }
+
+    val stopDictation: () -> Unit = {
+        dictation.stop()
+        onSetDictating(false)
+    }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) {
-            onStartVoiceClick()
+            startDictation()
         } else {
             onMicPermissionDenied()
         }
     }
 
+    val attachDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            onAttachDocumentUri(uri)
+        }
+    }
+
     val handleMicClick: () -> Unit = {
-        if (isVoiceActive) {
-            onStopVoiceClick()
+        if (uiState.isDictating) {
+            stopDictation()
         } else {
             val granted = ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.RECORD_AUDIO,
             ) == PackageManager.PERMISSION_GRANTED
             if (granted) {
-                onStartVoiceClick()
+                startDictation()
             } else {
                 micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             }
         }
     }
 
-    val currentIsVoiceActive by rememberUpdatedState(isVoiceActive)
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(confirmationCoordinator) {
+        confirmationCoordinator?.setUiAttached(true)
+        onDispose {
+            confirmationCoordinator?.setUiAttached(false)
+        }
+    }
+
+    val pendingConfirmation = confirmationCoordinator?.pending?.collectAsStateWithLifecycle()?.value
+
+    val currentIsDictating by rememberUpdatedState(uiState.isDictating)
+    DisposableEffect(lifecycleOwner, dictation) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP && currentIsVoiceActive) {
-                onStopVoiceClick()
+            if (event == Lifecycle.Event.ON_STOP && currentIsDictating) {
+                stopDictation()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            dictation.release()
         }
     }
 
@@ -191,6 +255,12 @@ fun ChatScreen(
                     scope.launch {
                         drawerState.close()
                         onOpenLively()
+                    }
+                },
+                onOpenDocuments = {
+                    scope.launch {
+                        drawerState.close()
+                        onOpenDocuments()
                     }
                 },
                 onOpenSettings = {
@@ -248,27 +318,93 @@ fun ChatScreen(
                             onClick = onDismissMicPermissionBanner,
                         )
                     }
-                    if (showVoiceBar) {
-                        VoiceSessionBar(
-                            snapshot = uiState.voice,
-                            onStopClick = onDismissVoiceBar,
-                            onRetryClick = handleMicClick,
-                            onToggleOutputMode = onToggleVoiceOutputMode,
+                    uiState.dictationError?.let { err ->
+                        ErrorBanner(
+                            message = err,
+                            onClick = onDismissDictationError,
                         )
+                    }
+                    if (uiState.isDictating) {
+                        Surface(
+                            shape = RoundedCornerShape(DristiRadii.Pill),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ) {
+                            Text(
+                                text = "${stringResource(R.string.dictation_listening)} · ${engineDisplayLabel(uiState.sttEngine)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                    if (uiState.isAttachingDocument || uiState.attachedDocument != null) {
+                        Surface(
+                            shape = RoundedCornerShape(DristiRadii.Pill),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (uiState.isAttachingDocument) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.documents_status_processing),
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                } else {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_description),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "${stringResource(R.string.documents_attached_prefix)} ${uiState.attachedDocument?.title.orEmpty()}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    IconButton(
+                                        onClick = onClearAttachedDocument,
+                                        modifier = Modifier.size(28.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = stringResource(R.string.documents_cd_remove_attachment),
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                     ChatComposer(
                         value = uiState.input,
                         isSending = uiState.isSending,
-                        isVoiceActive = isVoiceActive,
+                        isDictating = uiState.isDictating,
+                        selectedEngine = uiState.sttEngine,
                         onValueChange = onInputChange,
+                        onAttachClick = {
+                            attachDocumentLauncher.launch(arrayOf("application/pdf", "image/*", "image/tiff"))
+                        },
                         onMicClick = handleMicClick,
+                        onSelectSttEngine = onSelectSttEngine,
                         onSendClick = onSendClick,
                     )
                 }
             },
         ) { innerPadding ->
             if (uiState.messages.isEmpty() && !showTyping) {
-                val logoAlpha = if (LocalIsDarkTheme.current) 0.28f else 0.20f
+                val logoAlpha = if (LocalIsDarkTheme.current) 0.40f else 0.26f
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -345,25 +481,42 @@ fun ChatScreen(
             }
         }
     }
+
+    pendingConfirmation?.let { req ->
+        ConfirmDialog(
+            title = req.title,
+            message = req.message,
+            confirmLabel = req.confirmLabel,
+            dismissLabel = stringResource(R.string.action_cancel),
+            onConfirm = { confirmationCoordinator?.respond(req.id, true) },
+            onDismiss = { confirmationCoordinator?.respond(req.id, false) },
+        )
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatComposer(
     value: String,
     isSending: Boolean,
-    isVoiceActive: Boolean,
+    isDictating: Boolean,
+    selectedEngine: SttEngine,
     onValueChange: (String) -> Unit,
+    onAttachClick: () -> Unit,
     onMicClick: () -> Unit,
+    onSelectSttEngine: (SttEngine) -> Unit,
     onSendClick: () -> Unit,
 ) {
     val canSend = value.isNotBlank() && !isSending
     val sendDesc = stringResource(R.string.cd_send)
+    val micDesc = stringResource(if (isDictating) R.string.cd_dictate_stop else R.string.cd_dictate_start)
     val placeholderText = stringResource(R.string.chat_composer_placeholder)
     val textStyle = MaterialTheme.typography.bodyLarge.copy(
         fontSize = 18.sp,
         lineHeight = 24.sp,
         color = MaterialTheme.colorScheme.onSurface,
     )
+    var showEngineMenu by remember { mutableStateOf(false) }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -411,46 +564,89 @@ private fun ChatComposer(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(
-                    onClick = {},
-                    enabled = false,
+                    onClick = onAttachClick,
+                    enabled = !isSending,
                     modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Add,
                         contentDescription = stringResource(R.string.cd_attach),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(24.dp),
                     )
                 }
 
                 Spacer(modifier = Modifier.weight(1f))
 
-                IconButton(
-                    onClick = onMicClick,
-                    enabled = true,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (isVoiceActive) {
-                                MaterialTheme.colorScheme.primaryContainer
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isDictating) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                            )
+                            .combinedClickable(
+                                role = Role.Button,
+                                onClick = onMicClick,
+                                onLongClick = { showEngineMenu = true },
+                            )
+                            .semantics { contentDescription = micDesc },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_mic),
+                            contentDescription = null,
+                            tint = if (isDictating) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
                             } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
+                                MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                        ),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_mic),
-                        contentDescription = stringResource(
-                            if (isVoiceActive) R.string.cd_voice_stop else R.string.cd_voice_start,
-                        ),
-                        tint = if (isVoiceActive) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(24.dp),
-                    )
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = showEngineMenu,
+                        onDismissRequest = { showEngineMenu = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = stringResource(R.string.dictation_picker_title),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            },
+                            onClick = {},
+                            enabled = false,
+                        )
+                        SttEngine.entries.forEach { engine ->
+                            val isSelected = engine == selectedEngine
+                            DropdownMenuItem(
+                                text = { Text(engineDisplayLabel(engine)) },
+                                trailingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    onSelectSttEngine(engine)
+                                    showEngineMenu = false
+                                },
+                            )
+                        }
+                    }
                 }
 
                 Box(
@@ -485,3 +681,12 @@ private fun ChatComposer(
         }
     }
 }
+
+@Composable
+private fun engineDisplayLabel(engine: SttEngine): String = stringResource(
+    when (engine) {
+        SttEngine.ANDROID_ON_DEVICE -> R.string.dictation_engine_android
+        SttEngine.GOOGLE -> R.string.dictation_engine_google
+        SttEngine.SARVAM -> R.string.dictation_engine_sarvam
+    },
+)
