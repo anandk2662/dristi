@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -17,6 +18,7 @@ import com.dristi.app.core.log.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.nio.ByteBuffer
 
 /**
  * App-scoped manager for an Android MediaProjection session used for on-demand screen snapshots.
@@ -26,8 +28,11 @@ import kotlinx.coroutines.flow.asStateFlow
 class ScreenCaptureManager(
     private val context: Context,
 ) {
+    private val readerLock = Any()
     private val frameLock = Any()
     private var latestFrame: Bitmap? = null
+    private var rowBuffer: ByteArray? = null
+    private var pixelBuffer: IntArray? = null
     private var handlerThread: HandlerThread? = null
     private var handler: Handler? = null
     private var projection: MediaProjection? = null
@@ -80,45 +85,35 @@ class ScreenCaptureManager(
             val reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
             reader.setOnImageAvailableListener(
                 { imgReader ->
-                    if (!isActive) return@setOnImageAvailableListener
-                    val img = runCatching { imgReader.acquireLatestImage() }.getOrNull()
-                        ?: return@setOnImageAvailableListener
-                    try {
-                        val plane = img.planes.firstOrNull() ?: return@setOnImageAvailableListener
-                        val buffer = plane.buffer
-                        val pixelStride = plane.pixelStride
-                        val rowStride = plane.rowStride
-                        if (pixelStride <= 0 || img.width <= 0 || img.height <= 0) {
-                            return@setOnImageAvailableListener
+                    val captured = synchronized(readerLock) {
+                        if (!isActive || imageReader !== imgReader) return@synchronized null
+                        val img = try {
+                            imgReader.acquireLatestImage()
+                        } catch (_: Exception) {
+                            null
+                        } ?: return@synchronized null
+                        try {
+                            copyImageToBitmap(img)
+                        } catch (e: Exception) {
+                            if (isActive) {
+                                Log.w(TAG, "Failed to read screen frame: ${e.message}")
+                            }
+                            null
+                        } finally {
+                            try {
+                                img.close()
+                            } catch (_: Exception) {
+                            }
                         }
-                        val rowPadding = (rowStride - pixelStride * img.width).coerceAtLeast(0)
-                        val paddedBitmap = Bitmap.createBitmap(
-                            img.width + rowPadding / pixelStride,
-                            img.height,
-                            Bitmap.Config.ARGB_8888,
-                        )
-                        paddedBitmap.copyPixelsFromBuffer(buffer)
-                        val cropped = if (rowPadding > 0) {
-                            val clean = Bitmap.createBitmap(paddedBitmap, 0, 0, img.width, img.height)
-                            paddedBitmap.recycle()
-                            clean
-                        } else {
-                            paddedBitmap
-                        }
-                        val prev = synchronized(frameLock) {
-                            val old = latestFrame
-                            latestFrame = cropped
-                            old
-                        }
-                        if (prev != null && !prev.isRecycled) {
-                            prev.recycle()
-                        }
-                    } catch (e: Exception) {
-                        if (isActive) {
-                            Log.w(TAG, "Failed to read screen frame: ${e.message}")
-                        }
-                    } finally {
-                        runCatching { img.close() }
+                    } ?: return@setOnImageAvailableListener
+
+                    val prev = synchronized(frameLock) {
+                        val old = latestFrame
+                        latestFrame = captured
+                        old
+                    }
+                    if (prev != null && !prev.isRecycled) {
+                        prev.recycle()
                     }
                 },
                 bgHandler,
@@ -134,10 +129,12 @@ class ScreenCaptureManager(
                 null,
                 bgHandler,
             )
-            projection = mp
-            imageReader = reader
-            virtualDisplay = display
-            isActive = true
+            synchronized(readerLock) {
+                projection = mp
+                imageReader = reader
+                virtualDisplay = display
+                isActive = true
+            }
             _isActiveFlow.value = true
             true
         } catch (e: Exception) {
@@ -146,6 +143,70 @@ class ScreenCaptureManager(
             VisionProjectionService.stop(context)
             false
         }
+    }
+
+    /**
+     * Safely copies an RGBA_8888 [Image] into a tightly-packed ARGB_8888 [Bitmap] on the JVM heap.
+     * Avoids passing hardware gralloc buffers directly to Bitmap.copyPixelsFromBuffer(), which can
+     * SIGSEGV in __memcpy_aarch64_simd when rowStride/last-row padding differs from bitmap byteCount.
+     */
+    private fun copyImageToBitmap(img: Image): Bitmap? {
+        val plane = img.planes.firstOrNull() ?: return null
+        val buffer = plane.buffer ?: return null
+        val width = img.width
+        val height = img.height
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+        if (width <= 0 || height <= 0 || pixelStride <= 0 || rowStride <= 0) return null
+
+        val rowBytes = width.toLong() * pixelStride.toLong()
+        if (rowStride.toLong() < rowBytes) return null
+
+        buffer.rewind()
+        val minRequiredBytes = rowStride.toLong() * (height - 1).toLong() + rowBytes
+        if (buffer.remaining().toLong() < minRequiredBytes) {
+            Log.w(TAG, "Skipping truncated screen buffer: rem=${buffer.remaining()} need=$minRequiredBytes")
+            return null
+        }
+
+        val cleanRowBytes = width * 4
+        val cleanSize = cleanRowBytes * height
+        if (pixelStride == 4) {
+            val dst = rowBuffer?.takeIf { it.size == cleanSize }
+                ?: ByteArray(cleanSize).also { rowBuffer = it }
+            if (rowStride == cleanRowBytes) {
+                buffer.get(dst, 0, cleanSize)
+            } else {
+                var dstOffset = 0
+                for (y in 0 until height) {
+                    buffer.position(y * rowStride)
+                    buffer.get(dst, dstOffset, cleanRowBytes)
+                    dstOffset += cleanRowBytes
+                }
+            }
+            return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+                copyPixelsFromBuffer(ByteBuffer.wrap(dst))
+            }
+        }
+
+        // Rare fallback when pixelStride != 4 (e.g. vendor-specific padded planes).
+        if (pixelStride < 4) return null
+        val pixelCount = width * height
+        val pixels = pixelBuffer?.takeIf { it.size == pixelCount }
+            ?: IntArray(pixelCount).also { pixelBuffer = it }
+        var outIdx = 0
+        for (y in 0 until height) {
+            val rowStart = y * rowStride
+            for (x in 0 until width) {
+                val off = rowStart + x * pixelStride
+                val r = buffer.get(off).toInt() and 0xFF
+                val g = buffer.get(off + 1).toInt() and 0xFF
+                val b = buffer.get(off + 2).toInt() and 0xFF
+                val a = buffer.get(off + 3).toInt() and 0xFF
+                pixels[outIdx++] = (a shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
     }
 
     /**
@@ -161,8 +222,11 @@ class ScreenCaptureManager(
     }
 
     fun stop(stopService: Boolean = true) {
-        val mp = projection
-        projection = null
+        val mp = synchronized(readerLock) {
+            val current = projection
+            projection = null
+            current
+        }
         releaseResources()
         try {
             mp?.stop()
@@ -176,23 +240,29 @@ class ScreenCaptureManager(
     private fun releaseResources() {
         isActive = false
         _isActiveFlow.value = false
+        val threadToQuit: HandlerThread?
+        synchronized(readerLock) {
+            try {
+                virtualDisplay?.release()
+            } catch (_: Exception) {
+            }
+            virtualDisplay = null
+            try {
+                imageReader?.setOnImageAvailableListener(null, null)
+                imageReader?.close()
+            } catch (_: Exception) {
+            }
+            imageReader = null
+            rowBuffer = null
+            pixelBuffer = null
+            threadToQuit = handlerThread
+            handlerThread = null
+            handler = null
+        }
         try {
-            virtualDisplay?.release()
+            threadToQuit?.quitSafely()
         } catch (_: Exception) {
         }
-        virtualDisplay = null
-        try {
-            imageReader?.setOnImageAvailableListener(null, null)
-            imageReader?.close()
-        } catch (_: Exception) {
-        }
-        imageReader = null
-        try {
-            handlerThread?.quitSafely()
-        } catch (_: Exception) {
-        }
-        handlerThread = null
-        handler = null
         val old = synchronized(frameLock) {
             val prev = latestFrame
             latestFrame = null

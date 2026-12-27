@@ -3,6 +3,8 @@ package com.dristi.app.platform.vision
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -11,6 +13,7 @@ import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.os.Handler
 import android.os.HandlerThread
+import android.util.Size
 import android.view.Surface
 import android.view.TextureView
 import androidx.compose.runtime.Composable
@@ -23,11 +26,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.dristi.app.core.log.Log
+import kotlin.math.abs
 
 /**
- * Lightweight Camera2 preview supporting front/back switching and on-demand frame capture
- * via [TextureView.getBitmap]. Properly releases the camera on pause/stop (screen off or
- * app background) and reopens it on resume. Never streams frames over the network.
+ * Lightweight Camera2 preview supporting front/back switching, aspect-ratio-preserving CENTER_CROP
+ * display scaling, and on-demand frame capture via [TextureView.getBitmap]. Properly releases the
+ * camera on pause/stop (screen off or app background) and reopens it on resume.
  */
 @Composable
 fun VisionCameraPreview(
@@ -63,11 +67,13 @@ fun VisionCameraPreview(
         modifier = modifier,
         factory = { ctx ->
             TextureView(ctx).also { view ->
+                controller.attachView(view)
                 view.surfaceTextureListener = controller.surfaceTextureListener
                 onSnapshotProviderReady { if (view.isAvailable) view.bitmap else null }
             }
         },
         update = { view ->
+            controller.attachView(view)
             onSnapshotProviderReady { if (view.isAvailable) view.bitmap else null }
             if (view.isAvailable) {
                 view.surfaceTexture?.let { controller.openIfNeeded(it, view.width, view.height) }
@@ -86,12 +92,19 @@ private class VisionCameraController(
     private var cameraDevice: CameraDevice? = null
     private var captureSession: CameraCaptureSession? = null
     private var previewSurface: Surface? = null
+    private var activeTextureView: TextureView? = null
     private var activeSurfaceTexture: SurfaceTexture? = null
+    private var activePreviewSize: Size? = null
+    private var activeSensorOrientation: Int = 90
     private var activeWidth: Int = 0
     private var activeHeight: Int = 0
     private var isPaused = false
     private var isOpening = false
     private var released = false
+
+    fun attachView(view: TextureView) {
+        activeTextureView = view
+    }
 
     val surfaceTextureListener = object : TextureView.SurfaceTextureListener {
         override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
@@ -104,6 +117,7 @@ private class VisionCameraController(
         override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
             activeWidth = width
             activeHeight = height
+            configureTransform()
         }
 
         override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
@@ -149,10 +163,17 @@ private class VisionCameraController(
         ensureBackgroundThread()
 
         try {
-            val previewSize = choosePreviewSize(manager, cameraId, width, height)
+            val characteristics = runCatching { manager.getCameraCharacteristics(cameraId) }.getOrNull()
+            val sensorOrientation = characteristics?.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+            activeSensorOrientation = sensorOrientation
+            val displayRotation = activeTextureView?.display?.rotation ?: Surface.ROTATION_0
+            val previewSize = choosePreviewSize(characteristics, width, height, sensorOrientation, displayRotation)
+            activePreviewSize = previewSize
             if (previewSize != null) {
+                Log.d(TAG, "Selected camera preview ${previewSize.width}x${previewSize.height} for view ${width}x${height} (sensor=$sensorOrientation, rot=$displayRotation)")
                 surfaceTexture.setDefaultBufferSize(previewSize.width, previewSize.height)
             }
+            configureTransform()
             val surface = Surface(surfaceTexture)
             previewSurface = surface
 
@@ -228,6 +249,65 @@ private class VisionCameraController(
         }
     }
 
+    private fun configureTransform() {
+        val view = activeTextureView ?: return
+        val previewSize = activePreviewSize ?: return
+        val apply = {
+            val viewW = view.width.toFloat()
+            val viewH = view.height.toFloat()
+            if (viewW > 0f && viewH > 0f && previewSize.width > 0 && previewSize.height > 0) {
+                val rotation = view.display?.rotation ?: Surface.ROTATION_0
+                val displayDegrees = when (rotation) {
+                    Surface.ROTATION_90 -> 90
+                    Surface.ROTATION_180 -> 180
+                    Surface.ROTATION_270 -> 270
+                    else -> 0
+                }
+                val matrix = Matrix()
+                val viewRect = RectF(0f, 0f, viewW, viewH)
+                val centerX = viewRect.centerX()
+                val centerY = viewRect.centerY()
+
+                if (rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270) {
+                    val bufferRect = RectF(0f, 0f, previewSize.height.toFloat(), previewSize.width.toFloat())
+                    bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY())
+                    matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
+                    val scale = maxOf(
+                        viewH / previewSize.height.toFloat(),
+                        viewW / previewSize.width.toFloat(),
+                    )
+                    matrix.postScale(scale, scale, centerX, centerY)
+                    matrix.postRotate((90 * (rotation - 2)).toFloat(), centerX, centerY)
+                } else {
+                    val isSwapped = ((activeSensorOrientation - displayDegrees + 360) % 180) != 0
+                    val frameW = (if (isSwapped) previewSize.height else previewSize.width).toFloat()
+                    val frameH = (if (isSwapped) previewSize.width else previewSize.height).toFloat()
+                    val viewRatio = viewW / viewH
+                    val frameRatio = frameW / frameH
+                    val scaleX: Float
+                    val scaleY: Float
+                    if (frameRatio > viewRatio) {
+                        scaleX = frameRatio / viewRatio
+                        scaleY = 1f
+                    } else {
+                        scaleX = 1f
+                        scaleY = viewRatio / frameRatio
+                    }
+                    matrix.setScale(scaleX, scaleY, centerX, centerY)
+                    if (rotation == Surface.ROTATION_180) {
+                        matrix.postRotate(180f, centerX, centerY)
+                    }
+                }
+                view.setTransform(matrix)
+            }
+        }
+        if (view.isAttachedToWindow) {
+            view.post(apply)
+        } else {
+            apply()
+        }
+    }
+
     private fun findCameraId(manager: CameraManager, desiredFacing: Int): String? = runCatching {
         manager.cameraIdList.firstOrNull { id ->
             manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == desiredFacing
@@ -235,20 +315,41 @@ private class VisionCameraController(
     }.getOrNull()
 
     private fun choosePreviewSize(
-        manager: CameraManager,
-        cameraId: String,
-        targetWidth: Int,
-        targetHeight: Int,
-    ): android.util.Size? {
-        val map = runCatching {
-            manager.getCameraCharacteristics(cameraId)
-                .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-        }.getOrNull() ?: return null
+        characteristics: CameraCharacteristics?,
+        viewWidth: Int,
+        viewHeight: Int,
+        sensorOrientation: Int,
+        displayRotation: Int,
+    ): Size? {
+        val map = characteristics?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return null
         val sizes = map.getOutputSizes(SurfaceTexture::class.java) ?: return null
-        val capped = sizes.filter { it.width * it.height <= 1280 * 720 }
-        val candidates = if (capped.isNotEmpty()) capped else sizes.toList()
-        val targetArea = (targetWidth * targetHeight).coerceAtLeast(1)
-        return candidates.minByOrNull { kotlin.math.abs(it.width * it.height - targetArea) }
+        if (sizes.isEmpty()) return null
+
+        val displayDegrees = when (displayRotation) {
+            Surface.ROTATION_90 -> 90
+            Surface.ROTATION_180 -> 180
+            Surface.ROTATION_270 -> 270
+            else -> 0
+        }
+        val isSwapped = ((sensorOrientation - displayDegrees + 360) % 180) != 0
+        val targetW = (if (isSwapped) viewHeight else viewWidth).coerceAtLeast(1)
+        val targetH = (if (isSwapped) viewWidth else viewHeight).coerceAtLeast(1)
+        val targetRatio = targetW.toFloat() / targetH.toFloat()
+        val desiredArea = maxOf(targetW * targetH, 1280 * 960)
+
+        // Cap at 1080p for crisp text/object recognition without excessive GPU load.
+        val capped = sizes.filter { it.width * it.height <= 1920 * 1080 && minOf(it.width, it.height) >= 480 }
+        val pool = if (capped.isNotEmpty()) capped else sizes.filter { it.width * it.height <= 1920 * 1080 }.ifEmpty { sizes.toList() }
+
+        val bestRatioDiff = pool.minOf { abs(it.width.toFloat() / it.height.toFloat() - targetRatio) }
+        val ratioMatched = pool.filter { abs(it.width.toFloat() / it.height.toFloat() - targetRatio) <= bestRatioDiff + 0.15f }
+
+        // Among closest aspect ratios, pick the crispest size closest to (preferring >=) view resolution.
+        return ratioMatched.minByOrNull { size ->
+            val area = size.width * size.height
+            val diff = abs(area - desiredArea)
+            if (area >= desiredArea) diff else diff + 200_000
+        }
     }
 
     private fun ensureBackgroundThread() {
@@ -280,6 +381,7 @@ private class VisionCameraController(
     fun release() {
         released = true
         activeSurfaceTexture = null
+        activeTextureView = null
         closeCamera()
         handlerThread?.quitSafely()
         handlerThread = null
