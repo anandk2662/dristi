@@ -535,6 +535,8 @@ fun DristiNavHost(
                 onStartVoiceCloneRecording = viewModel::startVoiceSampleRecording,
                 onStopAndCloneVoice = viewModel::stopAndCloneVoice,
                 onClearClonedVoice = viewModel::clearClonedVoice,
+                onSaveVoiceAgentsConfig = viewModel::saveVoiceAgentsConfig,
+                onSaveCoworkAgentId = viewModel::saveCoworkAgentId,
             )
         }
     }

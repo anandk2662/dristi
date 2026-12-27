@@ -57,11 +57,25 @@ Notes:
 ## How it's built
 
 - Kotlin + Jetpack Compose (Material 3), single `:app` module
-- Room (chat history) · DataStore (settings, tool permissions) · Ktor (chat completions)
-- Model: `sarvam-105b` via the Sarvam OpenAI-compatible endpoint
+- Room (chat history, documents, notes, scheduled tasks) · DataStore (settings, tool permissions) · Ktor / OkHttp
 - No backend. Your key talks to Sarvam directly.
+
+## Sarvam AI Products Used
+
+- **Sarvam 105B** — chat & Lively reasoning/tool-calling
+- **Token Factory** (`gemma4`, `glm5.3-flash`) — Lively Vision (camera, screen, photo)
+- **Saaras** (`saaras:v4`) — realtime streaming STT & chat dictation
+- **Bulbul** (`bulbul:v4-flash`, `bulbul:v3`) — streaming multilingual TTS
+- **Document AI** — parse, extract, classify, split, and **translate** (6-step async pipeline)
+- **Prism** (`sarvam-prism`, `/v2/systemone`) — fast intent router (filters tool schemas per turn; defaults ON)
+- **Dictate** (`/v2/dictate`) — 4th dictation engine in chat mic picker & Notes
+- **Mayura / Sarvam-Translate** (`mayura:v1`, `sarvam-translate:v1`) — chat message translate, Lively Roman transliteration, Notes & document translation, `translate_text` tool
+- **Content Studio** — audio/video dubbing (`editor_flow: false`), `ACTION_SEND` media share routing, `dub_media` tool, and Instant Voice Cloning (*"My voice"*)
+- **Voice Agents** (`apps.sarvam.ai`, `X-API-Key`) — outbound `"Call me"` tasks (`TaskType.CALL`) & `call_me` tool *(requires user telephony & deployed agent config in Settings)*
+- **Cowork / Managed Agents** (`chat.sarvamclaw.sarvam.ai`, `Authorization: Bearer` + `X-Panja-Origin: managed_agents`) — deep research tasks (`TaskType.WORK`) & `deep_research` tool *(saves findings to Notes; requires Managed Agent ID in Settings)*
 
 ## Privacy
 
 - No account, no server of ours, no analytics.
 - Your API key and your chats stay on your device — and go to Sarvam, of course, when you ask it something.
+- All new Phase F service tool permissions (`translate.text`, `content.dub`, `voice_agents.call`, `work.research`) live under **Permissions → Services** and default **OFF**. None of the network tools are included in `OfflineToolAllowlist`.

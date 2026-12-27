@@ -58,6 +58,8 @@ class TaskExecutionWorker(
         return when (taskType) {
             TaskType.AI -> runAiTask(container, taskId, manualRun)
             TaskType.OFFLINE -> runOfflineTask(container, taskId, manualRun)
+            TaskType.CALL -> runCallTask(container, taskId, manualRun)
+            TaskType.WORK -> runWorkTask(container, taskId, manualRun)
         }
     }
 
@@ -239,6 +241,111 @@ class TaskExecutionWorker(
                     container.taskScheduler.scheduleOfflineTask(updated)
                 }
                 postTaskNotification(task.id, TaskType.OFFLINE, task.title, "Failed: $errMsg")
+                Result.failure()
+            }
+        }
+    }
+
+    private suspend fun runCallTask(
+        container: com.dristi.app.di.AppContainer,
+        taskId: String,
+        manualRun: Boolean,
+    ): Result {
+        val task = container.taskRepository.getScheduledTask(taskId) ?: return Result.success()
+        if (!task.enabled && !manualRun) return Result.success()
+
+        val runId = container.taskRepository.markScheduledTaskRunning(taskId)
+        val result = withContext(ActiveConversationElement(task.conversationId)) {
+            container.toolRegistry.execute(
+                name = "call_me",
+                args = kotlinx.serialization.json.buildJsonObject {
+                    put("message", kotlinx.serialization.json.JsonPrimitive(task.instruction))
+                },
+                origin = ToolOrigin.AGENT,
+            )
+        }
+
+        return when (result) {
+            is ToolResult.Success -> {
+                val updated = container.taskRepository.markScheduledTaskFinished(
+                    id = taskId,
+                    runId = runId,
+                    success = true,
+                    result = result.text,
+                    isManualRun = manualRun,
+                )
+                if (updated != null && updated.enabled && !manualRun) {
+                    container.taskScheduler.scheduleAiTask(updated)
+                }
+                postTaskNotification(task.id, TaskType.CALL, task.title, result.text.take(180))
+                Result.success()
+            }
+            is ToolResult.Failure -> {
+                val errMsg = result.error.toUserMessage(applicationContext)
+                val updated = container.taskRepository.markScheduledTaskFinished(
+                    id = taskId,
+                    runId = runId,
+                    success = false,
+                    error = errMsg,
+                    isManualRun = manualRun,
+                )
+                if (updated != null && updated.enabled && !manualRun) {
+                    container.taskScheduler.scheduleAiTask(updated)
+                }
+                postTaskNotification(task.id, TaskType.CALL, task.title, "Failed: $errMsg")
+                Result.failure()
+            }
+        }
+    }
+
+    private suspend fun runWorkTask(
+        container: com.dristi.app.di.AppContainer,
+        taskId: String,
+        manualRun: Boolean,
+    ): Result {
+        val task = container.taskRepository.getScheduledTask(taskId) ?: return Result.success()
+        if (!task.enabled && !manualRun) return Result.success()
+
+        val runId = container.taskRepository.markScheduledTaskRunning(taskId)
+        val result = withContext(ActiveConversationElement(task.conversationId)) {
+            container.toolRegistry.execute(
+                name = "deep_research",
+                args = kotlinx.serialization.json.buildJsonObject {
+                    put("topic", kotlinx.serialization.json.JsonPrimitive(task.instruction))
+                    put("save_to_notes", kotlinx.serialization.json.JsonPrimitive(true))
+                },
+                origin = ToolOrigin.AGENT,
+            )
+        }
+
+        return when (result) {
+            is ToolResult.Success -> {
+                val updated = container.taskRepository.markScheduledTaskFinished(
+                    id = taskId,
+                    runId = runId,
+                    success = true,
+                    result = result.text,
+                    isManualRun = manualRun,
+                )
+                if (updated != null && updated.enabled && !manualRun) {
+                    container.taskScheduler.scheduleAiTask(updated)
+                }
+                postTaskNotification(task.id, TaskType.WORK, task.title, result.text.take(180))
+                Result.success()
+            }
+            is ToolResult.Failure -> {
+                val errMsg = result.error.toUserMessage(applicationContext)
+                val updated = container.taskRepository.markScheduledTaskFinished(
+                    id = taskId,
+                    runId = runId,
+                    success = false,
+                    error = errMsg,
+                    isManualRun = manualRun,
+                )
+                if (updated != null && updated.enabled && !manualRun) {
+                    container.taskScheduler.scheduleAiTask(updated)
+                }
+                postTaskNotification(task.id, TaskType.WORK, task.title, "Failed: $errMsg")
                 Result.failure()
             }
         }

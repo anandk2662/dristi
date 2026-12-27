@@ -269,6 +269,18 @@ class AppContainer(context: Context) {
                         java.io.File(appContext.filesDir, "dubbed").apply { mkdirs() }
                     },
                 ),
+                // Phase F: Voice Agents & Cowork
+                com.dristi.app.platform.tools.CallMeTool(
+                    callAgentClient = voiceAgentsClient,
+                    configProvider = { settingsRepository.voiceAgentsConfig.first() },
+                    defaultLanguageProvider = { settingsRepository.languageCode.first() },
+                ),
+                com.dristi.app.platform.tools.DeepResearchTool(
+                    workAgentClient = coworkClient,
+                    noteRepository = noteRepository,
+                    apiKeyProvider = { settingsRepository.apiKey.first() },
+                    agentIdProvider = { settingsRepository.coworkAgentId.first() },
+                ),
                 // Phase C: Clock & Reminders
                 CreateReminderTool(noteRepository, reminderScheduler, taskRepository),
                 ListRemindersTool(noteRepository),
@@ -330,6 +342,14 @@ class AppContainer(context: Context) {
 
     val voiceCloneClient: com.dristi.app.data.voice.VoiceCloneClient by lazy {
         com.dristi.app.data.voice.VoiceCloneClient()
+    }
+
+    val voiceAgentsClient: com.dristi.app.data.agents.VoiceAgentsClient by lazy {
+        com.dristi.app.data.agents.VoiceAgentsClient()
+    }
+
+    val coworkClient: com.dristi.app.data.agents.CoworkClient by lazy {
+        com.dristi.app.data.agents.CoworkClient()
     }
 
     val intentRouter: IntentRouter by lazy {
