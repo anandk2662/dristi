@@ -46,6 +46,8 @@ data class SettingsUiState(
     val isRecordingVoiceSample: Boolean = false,
     val isCloningVoice: Boolean = false,
     val voiceCloneStatus: String? = null,
+    val voiceAgentsConfig: com.dristi.app.data.settings.VoiceAgentsConfig = com.dristi.app.data.settings.VoiceAgentsConfig(),
+    val coworkAgentId: String = "",
 )
 
 sealed interface ConnectionTestStatus {
@@ -83,6 +85,8 @@ class SettingsViewModel(
             val prismEnabled = settingsRepository.prismRouterEnabled.first()
             val mayuraEnabled = settingsRepository.mayuraDisplayText.first()
             val clonedVoice = settingsRepository.clonedVoiceId.first()
+            val vaConfig = settingsRepository.voiceAgentsConfig.first()
+            val coworkId = settingsRepository.coworkAgentId.first()
             _uiState.update {
                 it.copy(
                     apiKey = "",
@@ -94,6 +98,8 @@ class SettingsViewModel(
                     prismRouterEnabled = prismEnabled,
                     mayuraDisplayText = mayuraEnabled,
                     clonedVoiceId = clonedVoice,
+                    voiceAgentsConfig = vaConfig,
+                    coworkAgentId = coworkId,
                 )
             }
         }
@@ -463,6 +469,31 @@ class SettingsViewModel(
                 it.copy(
                     clonedVoiceId = "",
                     voiceCloneStatus = "Cloned voice removed.",
+                )
+            }
+        }
+    }
+
+    fun saveVoiceAgentsConfig(config: com.dristi.app.data.settings.VoiceAgentsConfig) {
+        viewModelScope.launch {
+            settingsRepository.saveVoiceAgentsConfig(config)
+            _uiState.update {
+                it.copy(
+                    voiceAgentsConfig = config,
+                    feedbackEvent = SettingsFeedback.SAVED,
+                )
+            }
+        }
+    }
+
+    fun saveCoworkAgentId(agentId: String) {
+        val cleaned = agentId.trim()
+        viewModelScope.launch {
+            settingsRepository.setCoworkAgentId(cleaned)
+            _uiState.update {
+                it.copy(
+                    coworkAgentId = cleaned,
+                    feedbackEvent = SettingsFeedback.SAVED,
                 )
             }
         }

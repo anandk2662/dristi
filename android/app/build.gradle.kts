@@ -17,8 +17,8 @@ android {
         applicationId = "com.dristi.app"
         minSdk = 29
         targetSdk = 37
-        versionCode = 8
-        versionName = "3.5"
+        versionCode = 9
+        versionName = "3.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

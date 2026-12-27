@@ -104,10 +104,14 @@ fun SettingsScreen(
     onStartVoiceCloneRecording: () -> Unit = {},
     onStopAndCloneVoice: () -> Unit = {},
     onClearClonedVoice: () -> Unit = {},
+    onSaveVoiceAgentsConfig: (com.dristi.app.data.settings.VoiceAgentsConfig) -> Unit = {},
+    onSaveCoworkAgentId: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    var showVoiceAgentsDialog by remember { mutableStateOf(false) }
+    var showCoworkDialog by remember { mutableStateOf(false) }
     val micPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -428,6 +432,22 @@ fun SettingsScreen(
                         }
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsRow(
+                    leadingPainter = painterResource(R.drawable.ic_tune),
+                    label = stringResource(R.string.settings_voice_agents_title),
+                    value = if (uiState.voiceAgentsConfig.isConfigured) "Configured" else "Not set",
+                    onClick = { showVoiceAgentsDialog = true },
+                    trailingIcon = painterResource(R.drawable.ic_chevron_right),
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsRow(
+                    leadingPainter = painterResource(R.drawable.ic_tune),
+                    label = stringResource(R.string.settings_cowork_title),
+                    value = uiState.coworkAgentId.ifBlank { "Not set" },
+                    onClick = { showCoworkDialog = true },
+                    trailingIcon = painterResource(R.drawable.ic_chevron_right),
+                )
             }
 
             // 3c. "Credits & Usage"
@@ -822,6 +842,102 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = { showLanguageDialog = false }) {
                     Text(stringResource(R.string.action_close))
+                }
+            },
+        )
+    }
+
+    if (showVoiceAgentsDialog) {
+        var vaApiKey by remember(uiState.voiceAgentsConfig) { mutableStateOf(uiState.voiceAgentsConfig.apiKey) }
+        var vaOrgId by remember(uiState.voiceAgentsConfig) { mutableStateOf(uiState.voiceAgentsConfig.orgId) }
+        var vaWorkspaceId by remember(uiState.voiceAgentsConfig) { mutableStateOf(uiState.voiceAgentsConfig.workspaceId) }
+        var vaAppId by remember(uiState.voiceAgentsConfig) { mutableStateOf(uiState.voiceAgentsConfig.appId) }
+        var vaAppVersion by remember(uiState.voiceAgentsConfig) { mutableStateOf(uiState.voiceAgentsConfig.appVersion) }
+        var vaConnectionId by remember(uiState.voiceAgentsConfig) { mutableStateOf(uiState.voiceAgentsConfig.connectionId) }
+        var vaAgentPhone by remember(uiState.voiceAgentsConfig) { mutableStateOf(uiState.voiceAgentsConfig.agentPhoneNumber) }
+        var vaUserPhone by remember(uiState.voiceAgentsConfig) { mutableStateOf(uiState.voiceAgentsConfig.userPhoneNumber) }
+        AlertDialog(
+            onDismissRequest = { showVoiceAgentsDialog = false },
+            title = { Text(stringResource(R.string.settings_voice_agents_title)) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_voice_agents_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(value = vaApiKey, onValueChange = { vaApiKey = it }, label = { Text("X-API-Key") }, singleLine = true)
+                    OutlinedTextField(value = vaOrgId, onValueChange = { vaOrgId = it }, label = { Text("Org ID") }, singleLine = true)
+                    OutlinedTextField(value = vaWorkspaceId, onValueChange = { vaWorkspaceId = it }, label = { Text("Workspace ID") }, singleLine = true)
+                    OutlinedTextField(value = vaAppId, onValueChange = { vaAppId = it }, label = { Text("App ID") }, singleLine = true)
+                    OutlinedTextField(value = vaAppVersion, onValueChange = { vaAppVersion = it }, label = { Text("App version") }, singleLine = true)
+                    OutlinedTextField(value = vaConnectionId, onValueChange = { vaConnectionId = it }, label = { Text("Connection ID") }, singleLine = true)
+                    OutlinedTextField(value = vaAgentPhone, onValueChange = { vaAgentPhone = it }, label = { Text("Agent phone (+91...)") }, singleLine = true)
+                    OutlinedTextField(value = vaUserPhone, onValueChange = { vaUserPhone = it }, label = { Text("Your phone (+91...)") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSaveVoiceAgentsConfig(
+                            com.dristi.app.data.settings.VoiceAgentsConfig(
+                                apiKey = vaApiKey.trim(),
+                                orgId = vaOrgId.trim(),
+                                workspaceId = vaWorkspaceId.trim(),
+                                appId = vaAppId.trim(),
+                                appVersion = vaAppVersion.trim().ifEmpty { "1" },
+                                connectionId = vaConnectionId.trim(),
+                                agentPhoneNumber = vaAgentPhone.trim(),
+                                userPhoneNumber = vaUserPhone.trim(),
+                            ),
+                        )
+                        showVoiceAgentsDialog = false
+                    },
+                ) { Text(stringResource(R.string.action_save)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showVoiceAgentsDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
+    if (showCoworkDialog) {
+        var agentIdDraft by remember(uiState.coworkAgentId) { mutableStateOf(uiState.coworkAgentId) }
+        AlertDialog(
+            onDismissRequest = { showCoworkDialog = false },
+            title = { Text(stringResource(R.string.settings_cowork_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_cowork_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = agentIdDraft,
+                        onValueChange = { agentIdDraft = it },
+                        label = { Text("Managed Agent ID") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSaveCoworkAgentId(agentIdDraft.trim())
+                        showCoworkDialog = false
+                    },
+                ) { Text(stringResource(R.string.action_save)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCoworkDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
                 }
             },
         )

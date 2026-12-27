@@ -408,13 +408,14 @@ private fun NoteEditorDialog(
         )
     }
 
+    val micDeniedMessage = stringResource(R.string.voice_mic_permission_denied)
     val micPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) {
             startNoteDictation()
         } else {
-            dictationError = context.getString(R.string.voice_mic_permission_denied)
+            dictationError = micDeniedMessage
         }
     }
 
