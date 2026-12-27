@@ -822,6 +822,7 @@ fun LivelyScreen(
             LivelyVoicePickerSheetContent(
                 ttsModel = uiState.activeTtsModel,
                 selectedSpeakerId = uiState.activeTtsSpeaker,
+                clonedVoiceId = uiState.clonedVoiceId,
                 loadingSpeakerId = uiState.loadingSpeakerId,
                 playingSpeakerId = uiState.playingSpeakerId,
                 previewError = uiState.previewError,
@@ -1098,6 +1099,7 @@ private fun LivelyModePill(
 private fun LivelyVoicePickerSheetContent(
     ttsModel: String,
     selectedSpeakerId: String,
+    clonedVoiceId: String = "",
     loadingSpeakerId: String?,
     playingSpeakerId: String?,
     previewError: String?,
@@ -1105,7 +1107,21 @@ private fun LivelyVoicePickerSheetContent(
     onPreviewSpeaker: (String) -> Unit,
     onStopPreview: () -> Unit,
 ) {
-    val speakers = remember(ttsModel) { SarvamVoiceConfig.speakersForModel(ttsModel) }
+    val speakers = remember(ttsModel, clonedVoiceId) {
+        val base = SarvamVoiceConfig.speakersForModel(ttsModel)
+        if (clonedVoiceId.isNotBlank()) {
+            listOf(
+                SarvamVoiceConfig.TtsSpeakerOption(
+                    id = SarvamVoiceConfig.MY_VOICE_SPEAKER_ID,
+                    displayName = "My voice (Clone)",
+                    gender = "custom",
+                    languageHint = "en-IN",
+                ),
+            ) + base
+        } else {
+            base
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()

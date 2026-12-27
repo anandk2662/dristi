@@ -121,6 +121,13 @@ class DocumentPreprocessor(
         mimeType.contains("pdf", ignoreCase = true) -> "pdf"
         mimeType.contains("tiff", ignoreCase = true) -> "tiff"
         mimeType.contains("word", ignoreCase = true) -> "docx"
+        mimeType.equals("audio/mpeg", ignoreCase = true) -> "mp3"
+        mimeType.equals("audio/wav", ignoreCase = true) || mimeType.equals("audio/x-wav", ignoreCase = true) -> "wav"
+        mimeType.equals("audio/mp4", ignoreCase = true) -> "m4a"
+        mimeType.equals("audio/ogg", ignoreCase = true) -> "ogg"
+        mimeType.equals("video/mp4", ignoreCase = true) -> "mp4"
+        mimeType.equals("video/quicktime", ignoreCase = true) -> "mov"
+        mimeType.equals("video/webm", ignoreCase = true) -> "webm"
         mimeType.startsWith("text/", ignoreCase = true) -> "txt"
         displayName.contains('.') -> displayName.substringAfterLast('.').lowercase().take(6)
         else -> "bin"

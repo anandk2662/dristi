@@ -63,6 +63,7 @@ object SarvamVoiceConfig {
     const val TTS_MAX_TEXT_CHUNK_CHARS = 2_400 // API limit is 2,500 chars per text frame
     const val DEFAULT_TTS_SPEAKER = "shubh_enhi_ads"
     const val DEFAULT_TTS_SPEAKER_V3 = "shubh"
+    const val MY_VOICE_SPEAKER_ID = "my_voice"
 
     /**
      * All 11 Indian languages + English supported by both Sarvam Saaras v4 STT and Bulbul TTS.
@@ -302,20 +303,30 @@ object SarvamVoiceConfig {
     }
 
     /**
-     * Checks whether [speakerId] belongs to [modelId]'s verified roster.
+     * Checks whether [speakerId] belongs to [modelId]'s verified roster (or is the cloned "My voice").
      */
     fun isSpeakerCompatibleWithModel(modelId: String, speakerId: String): Boolean =
-        speakersForModel(modelId).any { it.id.equals(speakerId.trim(), ignoreCase = true) }
+        speakerId.trim().equals(MY_VOICE_SPEAKER_ID, ignoreCase = true) ||
+            speakersForModel(modelId).any { it.id.equals(speakerId.trim(), ignoreCase = true) }
 
     /**
      * Auto-picks a speaker for [languageCode] on [modelId].
-     * Keeps [currentSpeakerId] if it is compatible with [modelId] AND already suited for [languageCode].
+     * Keeps [currentSpeakerId] if it is the cloned "My voice", or if it is compatible with
+     * [modelId] AND already suited for [languageCode].
      */
     fun pickSpeakerForLanguage(
         modelId: String,
         languageCode: String,
         currentSpeakerId: String?,
     ): TtsSpeakerOption {
+        if (currentSpeakerId?.trim()?.equals(MY_VOICE_SPEAKER_ID, ignoreCase = true) == true) {
+            return TtsSpeakerOption(
+                id = MY_VOICE_SPEAKER_ID,
+                displayName = "My voice",
+                gender = "custom",
+                languageHint = normalizeLanguageCode(languageCode),
+            )
+        }
         val roster = speakersForModel(modelId)
         val canonical = normalizeLanguageCode(languageCode)
         val current = currentSpeakerId?.trim()?.let { id ->

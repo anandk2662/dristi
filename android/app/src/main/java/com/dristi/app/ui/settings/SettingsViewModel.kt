@@ -42,6 +42,10 @@ data class SettingsUiState(
     val feedbackEvent: SettingsFeedback? = null,
     val prismRouterEnabled: Boolean = true,
     val mayuraDisplayText: Boolean = false,
+    val clonedVoiceId: String = "",
+    val isRecordingVoiceSample: Boolean = false,
+    val isCloningVoice: Boolean = false,
+    val voiceCloneStatus: String? = null,
 )
 
 sealed interface ConnectionTestStatus {
@@ -60,12 +64,15 @@ class SettingsViewModel(
     private val settingsRepository: SettingsRepository,
     private val connectionTester: ApiConnectionTester? = null,
     private val usageStatsStore: UsageStatsStore? = null,
+    private val voiceCloneClient: com.dristi.app.data.voice.VoiceCloneClient? = null,
+    private val audioRecorder: com.dristi.app.platform.audio.AudioRecorder? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
     private var clipboardClearJob: Job? = null
+    private var voiceSampleBuffer: java.io.ByteArrayOutputStream? = null
 
     init {
         viewModelScope.launch {
@@ -75,6 +82,7 @@ class SettingsViewModel(
             val language = settingsRepository.languageCode.first()
             val prismEnabled = settingsRepository.prismRouterEnabled.first()
             val mayuraEnabled = settingsRepository.mayuraDisplayText.first()
+            val clonedVoice = settingsRepository.clonedVoiceId.first()
             _uiState.update {
                 it.copy(
                     apiKey = "",
@@ -85,6 +93,7 @@ class SettingsViewModel(
                     languageCode = language,
                     prismRouterEnabled = prismEnabled,
                     mayuraDisplayText = mayuraEnabled,
+                    clonedVoiceId = clonedVoice,
                 )
             }
         }
@@ -334,6 +343,138 @@ class SettingsViewModel(
         }
     }
 
+    fun startVoiceSampleRecording() {
+        val recorder = audioRecorder ?: run {
+            _uiState.update { it.copy(voiceCloneStatus = "Recorder unavailable") }
+            return
+        }
+        if (_uiState.value.isRecordingVoiceSample || _uiState.value.isCloningVoice) return
+        val buffer = java.io.ByteArrayOutputStream()
+        voiceSampleBuffer = buffer
+        val started = recorder.start(
+            scope = viewModelScope,
+            useEchoCancellation = false,
+            onChunk = { chunk ->
+                synchronized(buffer) {
+                    // Cap sample at ~15 seconds (16 kHz mono 16-bit = 32,000 bytes/sec).
+                    if (buffer.size() < 15 * 32_000) {
+                        buffer.write(chunk)
+                    }
+                }
+            },
+            onError = { err ->
+                _uiState.update {
+                    it.copy(
+                        isRecordingVoiceSample = false,
+                        voiceCloneStatus = "Recording failed: $err",
+                    )
+                }
+            },
+        )
+        if (started) {
+            _uiState.update {
+                it.copy(
+                    isRecordingVoiceSample = true,
+                    voiceCloneStatus = "Recording… speak naturally for 10–15 seconds",
+                )
+            }
+        }
+    }
+
+    fun stopAndCloneVoice() {
+        val recorder = audioRecorder
+        val client = voiceCloneClient ?: run {
+            recorder?.stop()
+            _uiState.update { it.copy(isRecordingVoiceSample = false, voiceCloneStatus = "Voice Clone client unavailable") }
+            return
+        }
+        recorder?.stop()
+        val pcmBytes = voiceSampleBuffer?.let { buf -> synchronized(buf) { buf.toByteArray() } } ?: ByteArray(0)
+        voiceSampleBuffer = null
+        if (pcmBytes.size < 32_000) {
+            _uiState.update {
+                it.copy(
+                    isRecordingVoiceSample = false,
+                    voiceCloneStatus = "Sample too short — record at least 2–15 seconds.",
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isRecordingVoiceSample = false,
+                    isCloningVoice = true,
+                    voiceCloneStatus = "Creating cloned voice…",
+                )
+            }
+            val key = settingsRepository.apiKey.first().trim()
+            val lang = settingsRepository.languageCode.first()
+            val wav = com.dristi.app.platform.audio.WavEncoder.encodePcm16Mono(pcmBytes, sampleRate = 16_000)
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                client.createVoice(
+                    apiKey = key,
+                    audioBytes = wav,
+                    fileName = "my_voice.wav",
+                    name = "My voice",
+                    language = lang,
+                )
+            }
+            when (result) {
+                is AppResult.Success -> {
+                    val voice = result.value
+                    settingsRepository.setClonedVoiceId(voice.voiceId)
+                    _uiState.update {
+                        it.copy(
+                            isCloningVoice = false,
+                            clonedVoiceId = voice.voiceId,
+                            voiceCloneStatus = "Cloned voice ready! Select \"My voice\" in Lively.",
+                        )
+                    }
+                }
+                is AppResult.Failure -> {
+                    _uiState.update {
+                        it.copy(
+                            isCloningVoice = false,
+                            voiceCloneStatus = "Clone failed: ${result.error}",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun clearClonedVoice() {
+        val currentId = _uiState.value.clonedVoiceId
+        viewModelScope.launch {
+            if (currentId.isNotBlank() && voiceCloneClient != null) {
+                val key = settingsRepository.apiKey.first().trim()
+                if (key.isNotEmpty()) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        voiceCloneClient.deleteVoice(key, currentId)
+                    }
+                }
+            }
+            settingsRepository.setClonedVoiceId("")
+            if (settingsRepository.voiceSettings.first().ttsSpeaker == SarvamVoiceConfig.MY_VOICE_SPEAKER_ID) {
+                settingsRepository.setTtsSpeaker(SarvamVoiceConfig.DEFAULT_TTS_SPEAKER)
+            }
+            _uiState.update {
+                it.copy(
+                    clonedVoiceId = "",
+                    voiceCloneStatus = "Cloned voice removed.",
+                )
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        if (_uiState.value.isRecordingVoiceSample) {
+            audioRecorder?.stop()
+        }
+    }
+
     fun consumeFeedback() {
         _uiState.update { it.copy(feedbackEvent = null) }
     }
@@ -346,6 +487,8 @@ class SettingsViewModel(
         private val settingsRepository: SettingsRepository,
         private val connectionTester: ApiConnectionTester? = null,
         private val usageStatsStore: UsageStatsStore? = null,
+        private val voiceCloneClient: com.dristi.app.data.voice.VoiceCloneClient? = null,
+        private val audioRecorder: com.dristi.app.platform.audio.AudioRecorder? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -353,6 +496,8 @@ class SettingsViewModel(
                 settingsRepository,
                 connectionTester,
                 usageStatsStore,
+                voiceCloneClient,
+                audioRecorder,
             ) as T
     }
 }

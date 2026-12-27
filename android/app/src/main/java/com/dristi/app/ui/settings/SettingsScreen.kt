@@ -101,10 +101,18 @@ fun SettingsScreen(
     onResetUsageStats: () -> Unit = {},
     onTogglePrismRouter: (Boolean) -> Unit = {},
     onToggleMayuraDisplayText: (Boolean) -> Unit = {},
+    onStartVoiceCloneRecording: () -> Unit = {},
+    onStopAndCloneVoice: () -> Unit = {},
+    onClearClonedVoice: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val micPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) onStartVoiceCloneRecording()
+    }
 
     var showProfileSheet by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
@@ -357,6 +365,68 @@ fun SettingsScreen(
                         checked = uiState.mayuraDisplayText,
                         onCheckedChange = onToggleMayuraDisplayText,
                     )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_my_voice_title),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = if (uiState.clonedVoiceId.isNotBlank()) {
+                            "Active voice ID: ${uiState.clonedVoiceId.take(16)}…"
+                        } else {
+                            stringResource(R.string.settings_my_voice_desc)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    uiState.voiceCloneStatus?.let { status ->
+                        Text(
+                            text = status,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            enabled = !uiState.isCloningVoice,
+                            onClick = {
+                                if (uiState.isRecordingVoiceSample) {
+                                    onStopAndCloneVoice()
+                                } else {
+                                    val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                                        context,
+                                        android.Manifest.permission.RECORD_AUDIO,
+                                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        onStartVoiceCloneRecording()
+                                    } else {
+                                        micPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                                    }
+                                }
+                            },
+                        ) {
+                            Text(
+                                when {
+                                    uiState.isCloningVoice -> "Cloning…"
+                                    uiState.isRecordingVoiceSample -> stringResource(R.string.settings_my_voice_stop)
+                                    else -> stringResource(R.string.settings_my_voice_record)
+                                },
+                            )
+                        }
+                        if (uiState.clonedVoiceId.isNotBlank() && !uiState.isRecordingVoiceSample) {
+                            OutlinedButton(onClick = onClearClonedVoice) {
+                                Text(stringResource(R.string.settings_my_voice_clear))
+                            }
+                        }
+                    }
                 }
             }
 
