@@ -26,7 +26,9 @@ import com.dristi.app.domain.chat.ChatService
 import com.dristi.app.domain.tools.ConfirmationCoordinator
 import com.dristi.app.domain.tools.ToolOrigin
 import com.dristi.app.domain.tools.ToolRegistry
+import com.dristi.app.domain.voice.VoiceController
 import com.dristi.app.domain.voice.VoiceSessionManager
+import com.dristi.app.domain.voice.VoiceSettingsResolver
 import com.dristi.app.platform.audio.AudioPlayer
 import com.dristi.app.platform.audio.AudioRecorder
 import com.dristi.app.platform.audio.LocalVoicePreviewPlayer
@@ -59,6 +61,7 @@ import com.dristi.app.platform.tools.GetDeviceTimeTool
 import com.dristi.app.platform.tools.GetDocumentTool
 import com.dristi.app.platform.tools.GetNextAlarmTool
 import com.dristi.app.platform.tools.GetNoteTool
+import com.dristi.app.platform.tools.GetVoiceStateTool
 import com.dristi.app.platform.tools.ListDocumentsTool
 import com.dristi.app.platform.tools.ListEventsTool
 import com.dristi.app.platform.tools.ListNotesTool
@@ -66,8 +69,10 @@ import com.dristi.app.platform.tools.ListNotificationsTool
 import com.dristi.app.platform.tools.ListOfflineTasksTool
 import com.dristi.app.platform.tools.ListRemindersTool
 import com.dristi.app.platform.tools.ListScheduledTasksTool
+import com.dristi.app.platform.tools.ListVoiceModelsTool
 import com.dristi.app.platform.tools.OpenSettingsPanelTool
 import com.dristi.app.platform.tools.ReadSmsTool
+import com.dristi.app.platform.tools.RepositoryVoiceToolStore
 import com.dristi.app.platform.tools.RunOfflineTaskNowTool
 import com.dristi.app.platform.tools.RunScheduledTaskNowTool
 import com.dristi.app.platform.tools.SearchEventsTool
@@ -79,11 +84,15 @@ import com.dristi.app.platform.tools.SetFlashlightTool
 import com.dristi.app.platform.tools.SetNoteReminderTool
 import com.dristi.app.platform.tools.SetRingerModeTool
 import com.dristi.app.platform.tools.SetScreenTimeoutTool
+import com.dristi.app.platform.tools.SetVoiceLanguageTool
+import com.dristi.app.platform.tools.SetVoiceModelTool
+import com.dristi.app.platform.tools.SetVoiceSpeakerTool
 import com.dristi.app.platform.tools.SettingsTool
 import com.dristi.app.platform.tools.SnoozeReminderTool
 import com.dristi.app.platform.tools.TimerTool
 import com.dristi.app.platform.tools.UpdateEventTool
 import com.dristi.app.platform.tools.UpdateNoteTool
+import com.dristi.app.platform.tools.VoiceToolStore
 import com.dristi.app.platform.tools.VolumeTool
 import kotlinx.coroutines.flow.first
 import okhttp3.OkHttpClient
@@ -168,6 +177,29 @@ class AppContainer(context: Context) {
         CalendarHelper(appContext)
     }
 
+    val voiceSettingsResolver: VoiceSettingsResolver by lazy {
+        VoiceSettingsResolver(
+            settingsRepository = settingsRepository,
+            chatRepository = chatRepository,
+        )
+    }
+
+    val voiceToolStore: VoiceToolStore by lazy {
+        RepositoryVoiceToolStore(
+            settingsRepository = settingsRepository,
+            chatRepository = chatRepository,
+            resolver = voiceSettingsResolver,
+        )
+    }
+
+    // Breaks circular lazy init between toolRegistry (voice tools) and voiceSessionManager.
+    private val voiceControllerProxy: VoiceController = object : VoiceController {
+        override fun voiceState() = voiceSessionManager.voiceState()
+        override fun setLanguage(code: String, lock: Boolean?) = voiceSessionManager.setLanguage(code, lock)
+        override fun setModel(modelId: String, speakerId: String?) = voiceSessionManager.setModel(modelId, speakerId)
+        override fun setSpeaker(speakerId: String) = voiceSessionManager.setSpeaker(speakerId)
+    }
+
     val toolRegistry: ToolRegistry by lazy {
         ToolRegistry(
             tools = listOf(
@@ -238,6 +270,12 @@ class AppContainer(context: Context) {
                 CreateEventTool(calendarHelper, permissionChecker, taskRepository),
                 UpdateEventTool(calendarHelper, permissionChecker),
                 DeleteEventTool(calendarHelper, permissionChecker, taskRepository),
+                // Phase E: Voice control tools
+                SetVoiceLanguageTool(voiceToolStore, voiceControllerProxy),
+                GetVoiceStateTool(voiceToolStore, voiceControllerProxy),
+                ListVoiceModelsTool(),
+                SetVoiceModelTool(voiceToolStore, voiceControllerProxy),
+                SetVoiceSpeakerTool(voiceToolStore, voiceControllerProxy),
             ),
             permissionGate = toolPermissionStore,
         )
@@ -355,6 +393,7 @@ class AppContainer(context: Context) {
             onUsageSttSeconds = { seconds -> usageStatsStore.recordSttSeconds(seconds) },
             onUsageTtsChars = { chars -> usageStatsStore.recordTtsCharacters(chars) },
             onQuotaExhausted = { usageStatsStore.markCreditsExhausted(true) },
+            voiceSettingsResolver = voiceSettingsResolver,
         )
     }
 }

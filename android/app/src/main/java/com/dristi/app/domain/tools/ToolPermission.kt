@@ -10,6 +10,7 @@ enum class PermissionCategory(val labelRes: Int) {
     CALENDAR(R.string.perm_category_calendar),
     SYSTEM(R.string.perm_category_system),
     CONTACTS(R.string.perm_category_contacts),
+    VOICE(R.string.perm_category_voice),
 }
 
 data class ToolPermission(
@@ -64,6 +65,8 @@ object ToolPermissions {
     const val SCHEDULER_OFFLINE = "scheduler.offline"
 
     const val DOCUMENTS_READ = "documents.read"
+
+    const val VOICE_CONTROL = "voice.control"
 
     /** Permissions enabled by one-time Phase C defaults migration for already-seeded stores. */
     val phaseCDefaultOnIds: Set<String> = setOf(
@@ -246,6 +249,14 @@ object ToolPermissions {
             category = PermissionCategory.SYSTEM,
             titleRes = R.string.perm_tool_documents_read_title,
             descriptionRes = R.string.perm_tool_documents_read_desc,
+            defaultOn = false,
+        ),
+        // Voice
+        ToolPermission(
+            id = VOICE_CONTROL,
+            category = PermissionCategory.VOICE,
+            titleRes = R.string.perm_tool_voice_control_title,
+            descriptionRes = R.string.perm_tool_voice_control_desc,
             defaultOn = false,
         ),
     )

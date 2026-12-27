@@ -520,4 +520,42 @@
     <string name="lively_voice_picker_title">Choose voice</string>
     <string name="lively_voice_preview">Preview</string>
     <string name="lively_voice_stop_preview">Stop preview</string>
+
+    <!-- Phase E: Voice Language, Lock, Per-Chat Override & Foreground Service -->
+    <string name="perm_category_voice">Voice</string>
+    <string name="perm_tool_voice_control_title">Voice &amp; language control</string>
+    <string name="perm_tool_voice_control_desc">Let Dristi inspect or change spoken language, voice model, and speaker</string>
+
+    <string name="cd_lively_language_chip">Voice language</string>
+    <string name="lively_lang_chip_auto">Auto · %1$s</string>
+    <string name="lively_lang_chip_locked">%1$s</string>
+    <string name="lively_lang_sheet_title">Voice language</string>
+    <string name="lively_lang_auto_detect">Auto-detect</string>
+    <string name="lively_lang_auto_detect_desc">Automatically follows the language you speak</string>
+    <string name="lively_lang_lock_toggle">Lock language</string>
+    <string name="lively_lang_lock_toggle_desc">Pin replies and recognition to this language</string>
+    <string name="lively_lang_locked_hint">Language locked to %1$s — say \'switch to %2$s\' or tap to change.</string>
+    <string name="lively_lang_open_settings">Lively settings</string>
+
+    <string name="lively_model_languages_fmt">Languages: %1$s</string>
+    <string name="lively_settings_video_model_coming_soon">Video models are coming soon and do not need manual setup.</string>
+    <string name="settings_voice_llm_conversations">Sarvam 105B Conversations (recommended)</string>
+    <string name="settings_voice_llm_standard">Sarvam 105B</string>
+
+    <string name="chat_menu_voice">Voice for this chat</string>
+    <string name="chat_voice_sheet_title">Voice for this chat</string>
+    <string name="chat_voice_use_global">Use global default</string>
+    <string name="chat_voice_using_custom">Custom voice override for this chat</string>
+    <string name="chat_voice_using_global">Inheriting global Lively defaults</string>
+    <string name="chat_voice_model_label">TTS model</string>
+    <string name="chat_voice_speaker_label">Speaker</string>
+    <string name="chat_voice_language_label">Language</string>
+    <string name="chat_voice_global_tag">Global</string>
+    <string name="chat_voice_new_chat_note">Send a message first to customize voice for this chat.</string>
+
+    <string name="lively_fgs_channel_name">Lively voice session</string>
+    <string name="lively_fgs_notification_title">Lively is listening</string>
+    <string name="lively_fgs_notification_paused">Lively is paused</string>
+    <string name="lively_fgs_notification_text">Tap to return to Lively</string>
+    <string name="lively_fgs_action_stop">Stop</string>
 </resources>

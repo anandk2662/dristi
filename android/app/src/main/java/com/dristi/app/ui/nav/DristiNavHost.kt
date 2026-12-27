@@ -94,6 +94,8 @@ fun DristiNavHost(
     onConsumeDeepLink: () -> Unit = {},
     deepLinkNoteId: String? = null,
     onConsumeNoteDeepLink: () -> Unit = {},
+    deepLinkOpenLively: Boolean = false,
+    onConsumeLivelyDeepLink: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val context = LocalContext.current
@@ -119,6 +121,15 @@ fun DristiNavHost(
                 launchSingleTop = true
             }
             onConsumeNoteDeepLink()
+        }
+    }
+
+    LaunchedEffect(deepLinkOpenLively) {
+        if (deepLinkOpenLively) {
+            navController.navigate(DristiRoute.Lively.createRoute(null)) {
+                launchSingleTop = true
+            }
+            onConsumeLivelyDeepLink()
         }
     }
 
@@ -199,6 +210,11 @@ fun DristiNavHost(
                 onDismissDictationError = viewModel::dismissDictationError,
                 onMicPermissionDenied = viewModel::onMicPermissionDenied,
                 onDismissMicPermissionBanner = viewModel::dismissMicPermissionBanner,
+                onSetChatVoiceLanguage = viewModel::setChatVoiceLanguage,
+                onSetChatVoiceLanguageLocked = viewModel::setChatVoiceLanguageLocked,
+                onSetChatVoiceModel = viewModel::setChatVoiceModel,
+                onSetChatVoiceSpeaker = viewModel::setChatVoiceSpeaker,
+                onResetChatVoiceSettings = viewModel::resetChatVoiceSettings,
             )
         }
 
@@ -317,6 +333,8 @@ fun DristiNavHost(
                 onToggleLiveText = viewModel::toggleLiveText,
                 onSetVideoEnabled = viewModel::setVideoEnabled,
                 onSelectSpeaker = viewModel::selectSpeaker,
+                onSelectLanguage = viewModel::selectLanguage,
+                onSetLanguageLocked = viewModel::setLanguageLocked,
                 onPreviewSpeaker = viewModel::previewSpeaker,
                 onStopPreview = viewModel::stopPreview,
                 onMicPermissionDenied = viewModel::onMicPermissionDenied,

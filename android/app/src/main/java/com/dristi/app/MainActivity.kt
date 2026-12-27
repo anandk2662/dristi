@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import com.dristi.app.domain.scheduler.TaskType
 import com.dristi.app.platform.notes.ReminderReceiver
 import com.dristi.app.platform.scheduler.TaskExecutionWorker
+import com.dristi.app.platform.voice.LivelyVoiceService
 import com.dristi.app.ui.nav.DristiNavHost
 import com.dristi.app.ui.theme.DristiTheme
 import com.dristi.app.ui.theme.ThemeMode
@@ -19,12 +20,14 @@ import com.dristi.app.ui.theme.ThemeMode
 class MainActivity : ComponentActivity() {
     private var deepLinkTask by mutableStateOf<Pair<String, TaskType>?>(null)
     private var deepLinkNoteId by mutableStateOf<String?>(null)
+    private var deepLinkLively by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         deepLinkTask = parseTaskDeepLink(intent)
         deepLinkNoteId = parseNoteDeepLink(intent)
+        deepLinkLively = parseLivelyDeepLink(intent)
         setContent {
             var themeMode by rememberSaveable { mutableStateOf(ThemeMode.DARK) }
             DristiTheme(themeMode = themeMode) {
@@ -36,6 +39,8 @@ class MainActivity : ComponentActivity() {
                     onConsumeDeepLink = { deepLinkTask = null },
                     deepLinkNoteId = deepLinkNoteId,
                     onConsumeNoteDeepLink = { deepLinkNoteId = null },
+                    deepLinkOpenLively = deepLinkLively,
+                    onConsumeLivelyDeepLink = { deepLinkLively = false },
                 )
             }
         }
@@ -46,6 +51,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         parseTaskDeepLink(intent)?.let { deepLinkTask = it }
         parseNoteDeepLink(intent)?.let { deepLinkNoteId = it }
+        if (parseLivelyDeepLink(intent)) deepLinkLively = true
     }
 
     private fun parseTaskDeepLink(intent: Intent?): Pair<String, TaskType>? {
@@ -59,4 +65,7 @@ class MainActivity : ComponentActivity() {
 
     private fun parseNoteDeepLink(intent: Intent?): String? =
         intent?.getStringExtra(ReminderReceiver.EXTRA_OPEN_NOTE_ID)?.takeIf { it.isNotBlank() }
+
+    private fun parseLivelyDeepLink(intent: Intent?): Boolean =
+        intent?.getBooleanExtra(LivelyVoiceService.EXTRA_OPEN_LIVELY, false) == true
 }

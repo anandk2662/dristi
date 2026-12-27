@@ -35,17 +35,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -60,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -69,9 +74,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.dristi.app.R
 import com.dristi.app.core.error.toUserMessage
 import com.dristi.app.data.voice.SarvamVoiceConfig
@@ -91,6 +93,8 @@ fun LivelyScreen(
     onToggleLiveText: () -> Unit,
     onSetVideoEnabled: (Boolean) -> Unit,
     onSelectSpeaker: (String) -> Unit = {},
+    onSelectLanguage: (String, Boolean?) -> Unit = { _, _ -> },
+    onSetLanguageLocked: (Boolean) -> Unit = {},
     onPreviewSpeaker: (String) -> Unit = {},
     onStopPreview: () -> Unit = {},
     onMicPermissionDenied: () -> Unit,
@@ -103,9 +107,10 @@ fun LivelyScreen(
     onBackClick: () -> Unit,
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
+    val view = LocalView.current
     val isActive = uiState.voice.state.isActive
     var showVoicePickerSheet by remember { mutableStateOf(false) }
+    var showLanguageSheet by remember { mutableStateOf(false) }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -151,16 +156,12 @@ fun LivelyScreen(
         }
     }
 
-    val currentIsActive by rememberUpdatedState(isActive)
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP && currentIsActive) {
-                onStopSession()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
+    // Keep the screen awake while a Lively session is active.
+    // Sessions continue across ON_STOP / screen-off via LivelyVoiceService until explicitly stopped.
+    DisposableEffect(view, isActive) {
+        view.keepScreenOn = isActive
         onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
+            view.keepScreenOn = false
         }
     }
 
@@ -255,8 +256,72 @@ fun LivelyScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            // Language chip + lock status line (updates live when LLM voice tools run)
+            val activeLangCode = uiState.activeLanguageCode
+            val activeLangNative = SarvamVoiceConfig.languageNativeName(activeLangCode)
+            val activeLangEnglish = SarvamVoiceConfig.languageDisplayName(activeLangCode)
+            val isLangLocked = uiState.activeLanguageLocked
+            val chipLabel = if (isLangLocked) {
+                stringResource(R.string.lively_lang_chip_locked, activeLangNative)
+            } else {
+                stringResource(R.string.lively_lang_chip_auto, activeLangNative)
+            }
+            val chipCd = stringResource(R.string.cd_lively_language_chip)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(DristiRadii.Pill),
+                    color = if (isLangLocked) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    contentColor = if (isLangLocked) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(DristiRadii.Pill))
+                        .clickable(role = Role.Button) { showLanguageSheet = true }
+                        .semantics { contentDescription = "$chipCd: $chipLabel" },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (isLangLocked) {
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                        Text(
+                            text = chipLabel,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                            maxLines = 1,
+                        )
+                    }
+                }
+                if (isLangLocked) {
+                    val altLang = if (activeLangCode.equals("ta-IN", ignoreCase = true)) "Hindi" else "Tamil"
+                    Text(
+                        text = stringResource(R.string.lively_lang_locked_hint, activeLangEnglish, altLang),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
             if (!uiState.hasApiKey) {
                 ErrorBanner(
                     message = stringResource(R.string.chat_no_key_banner),
@@ -468,8 +533,8 @@ fun LivelyScreen(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
             LivelyVoicePickerSheetContent(
-                ttsModel = uiState.ttsModel,
-                selectedSpeakerId = uiState.ttsSpeaker,
+                ttsModel = uiState.activeTtsModel,
+                selectedSpeakerId = uiState.activeTtsSpeaker,
                 loadingSpeakerId = uiState.loadingSpeakerId,
                 playingSpeakerId = uiState.playingSpeakerId,
                 previewError = uiState.previewError,
@@ -480,6 +545,33 @@ fun LivelyScreen(
                 },
                 onPreviewSpeaker = onPreviewSpeaker,
                 onStopPreview = onStopPreview,
+            )
+        }
+    }
+
+    if (showLanguageSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showLanguageSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            LivelyLanguageSheetContent(
+                selectedLanguageCode = uiState.activeLanguageCode,
+                languageLocked = uiState.activeLanguageLocked,
+                onToggleLock = { locked -> onSetLanguageLocked(locked) },
+                onSelectAuto = {
+                    onSelectLanguage("auto", false)
+                    showLanguageSheet = false
+                },
+                onSelectLanguage = { code ->
+                    onSelectLanguage(code, uiState.activeLanguageLocked)
+                    showLanguageSheet = false
+                },
+                onOpenSettings = {
+                    showLanguageSheet = false
+                    onOpenSettings()
+                },
             )
         }
     }
@@ -775,7 +867,7 @@ private fun LivelyVoicePickerSheetContent(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "${option.gender} · ${option.languageHint}",
+                                text = "${option.gender} · ${SarvamVoiceConfig.languageDisplayName(option.languageHint)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -820,3 +912,177 @@ private fun LivelyVoicePickerSheetContent(
         }
     }
 }
+
+@Composable
+private fun LivelyLanguageSheetContent(
+    selectedLanguageCode: String,
+    languageLocked: Boolean,
+    onToggleLock: (Boolean) -> Unit,
+    onSelectAuto: () -> Unit,
+    onSelectLanguage: (String) -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource(R.string.lively_lang_sheet_title),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            TextButton(onClick = onOpenSettings) {
+                Text(stringResource(R.string.lively_lang_open_settings))
+            }
+        }
+
+        // Lock language switch
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Switch) { onToggleLock(!languageLocked) }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Lock,
+                    contentDescription = null,
+                    tint = if (languageLocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.lively_lang_lock_toggle),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(R.string.lively_lang_lock_toggle_desc),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = languageLocked,
+                    onCheckedChange = onToggleLock,
+                )
+            }
+        }
+
+        // Auto-detect row
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = if (!languageLocked) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(role = Role.Button, onClick = onSelectAuto),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.lively_lang_auto_detect),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(R.string.lively_lang_auto_detect_desc),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (!languageLocked) {
+                    Icon(
+                        imageVector = Icons.Outlined.Check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 320.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            SarvamVoiceConfig.LANGUAGE_CATALOG.forEach { info ->
+                val isSelected = selectedLanguageCode.equals(info.code, ignoreCase = true)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(role = Role.Button) { onSelectLanguage(info.code) },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = info.nativeName,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "${info.englishName} · ${info.code}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
