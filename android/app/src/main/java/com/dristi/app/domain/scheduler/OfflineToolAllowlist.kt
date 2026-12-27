@@ -6,10 +6,15 @@ package com.dristi.app.domain.scheduler
  */
 object OfflineToolAllowlist {
     val allowedToolNames: Set<String> = setOf(
-        // Clock & reminders
+        // Clock & reminders (Android system Clock app — offline tasks)
         "get_device_time",
         "set_alarm",
+        "show_alarms",
+        "dismiss_alarm",
+        "snooze_alarm",
         "set_timer",
+        "show_timers",
+        "dismiss_timer",
         "get_next_alarm",
         "create_reminder",
         "list_reminders",

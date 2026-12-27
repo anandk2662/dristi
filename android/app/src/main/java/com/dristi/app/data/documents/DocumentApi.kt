@@ -86,15 +86,20 @@ class DocumentApi(
         language: String,
         outputFormat: String = OUTPUT_FORMAT_MD,
         idempotencyKey: String? = null,
-    ): AppResult<DocumentJobSubmission> = submitParseBytes(
-        apiKey = apiKey,
-        fileName = file.name,
-        bytes = file.readBytes(),
-        mimeType = mimeType,
-        language = language,
-        outputFormat = outputFormat,
-        idempotencyKey = idempotencyKey,
-    )
+    ): AppResult<DocumentJobSubmission> {
+        val bytes = readFileSafely(file) ?: return AppResult.Failure(
+            AppError.BadRequest("Document file is missing, unreadable, or empty"),
+        )
+        return submitParseBytes(
+            apiKey = apiKey,
+            fileName = file.name,
+            bytes = bytes,
+            mimeType = mimeType,
+            language = language,
+            outputFormat = outputFormat,
+            idempotencyKey = idempotencyKey,
+        )
+    }
 
     suspend fun submitParseBytes(
         apiKey: String,
@@ -107,6 +112,7 @@ class DocumentApi(
     ): AppResult<DocumentJobSubmission> {
         val key = apiKey.trim()
         if (key.isEmpty()) return AppResult.Failure(AppError.MissingKey)
+        if (bytes.isEmpty()) return AppResult.Failure(AppError.BadRequest("Document file is empty"))
         val safeLang = DocumentAiCatalog.normalizeDocLanguage(language)
         val safeFormat = DocumentParseFormat.fromWire(outputFormat).wireValue
 
@@ -147,16 +153,21 @@ class DocumentApi(
         schemaJson: String,
         outputFormat: String = "json",
         idempotencyKey: String? = null,
-    ): AppResult<DocumentJobSubmission> = submitExtractBytes(
-        apiKey = apiKey,
-        fileName = file.name,
-        bytes = file.readBytes(),
-        mimeType = mimeType,
-        language = language,
-        schemaJson = schemaJson,
-        outputFormat = outputFormat,
-        idempotencyKey = idempotencyKey,
-    )
+    ): AppResult<DocumentJobSubmission> {
+        val bytes = readFileSafely(file) ?: return AppResult.Failure(
+            AppError.BadRequest("Document file is missing, unreadable, or empty"),
+        )
+        return submitExtractBytes(
+            apiKey = apiKey,
+            fileName = file.name,
+            bytes = bytes,
+            mimeType = mimeType,
+            language = language,
+            schemaJson = schemaJson,
+            outputFormat = outputFormat,
+            idempotencyKey = idempotencyKey,
+        )
+    }
 
     suspend fun submitExtractBytes(
         apiKey: String,
@@ -170,6 +181,7 @@ class DocumentApi(
     ): AppResult<DocumentJobSubmission> {
         val key = apiKey.trim()
         if (key.isEmpty()) return AppResult.Failure(AppError.MissingKey)
+        if (bytes.isEmpty()) return AppResult.Failure(AppError.BadRequest("Document file is empty"))
         val safeLang = DocumentAiCatalog.normalizeDocLanguage(language)
         val safeFormat = DocumentExtractFormat.fromWire(outputFormat).wireValue
 
@@ -209,16 +221,21 @@ class DocumentApi(
         unmatchedBehavior: String = "suggest_type",
         maxPages: Int? = null,
         idempotencyKey: String? = null,
-    ): AppResult<DocumentJobSubmission> = submitClassifyBytes(
-        apiKey = apiKey,
-        fileName = file.name,
-        bytes = file.readBytes(),
-        mimeType = mimeType,
-        categories = categories,
-        unmatchedBehavior = unmatchedBehavior,
-        maxPages = maxPages,
-        idempotencyKey = idempotencyKey,
-    )
+    ): AppResult<DocumentJobSubmission> {
+        val bytes = readFileSafely(file) ?: return AppResult.Failure(
+            AppError.BadRequest("Document file is missing, unreadable, or empty"),
+        )
+        return submitClassifyBytes(
+            apiKey = apiKey,
+            fileName = file.name,
+            bytes = bytes,
+            mimeType = mimeType,
+            categories = categories,
+            unmatchedBehavior = unmatchedBehavior,
+            maxPages = maxPages,
+            idempotencyKey = idempotencyKey,
+        )
+    }
 
     suspend fun submitClassifyBytes(
         apiKey: String,
@@ -232,6 +249,7 @@ class DocumentApi(
     ): AppResult<DocumentJobSubmission> {
         val key = apiKey.trim()
         if (key.isEmpty()) return AppResult.Failure(AppError.MissingKey)
+        if (bytes.isEmpty()) return AppResult.Failure(AppError.BadRequest("Document file is empty"))
 
         val requestPayload = buildJsonObject {
             put(
@@ -290,14 +308,19 @@ class DocumentApi(
         mimeType: String,
         categories: List<String> = emptyList(),
         idempotencyKey: String? = null,
-    ): AppResult<DocumentJobSubmission> = submitSplitBytes(
-        apiKey = apiKey,
-        fileName = file.name,
-        bytes = file.readBytes(),
-        mimeType = mimeType,
-        categories = categories,
-        idempotencyKey = idempotencyKey,
-    )
+    ): AppResult<DocumentJobSubmission> {
+        val bytes = readFileSafely(file) ?: return AppResult.Failure(
+            AppError.BadRequest("Document file is missing, unreadable, or empty"),
+        )
+        return submitSplitBytes(
+            apiKey = apiKey,
+            fileName = file.name,
+            bytes = bytes,
+            mimeType = mimeType,
+            categories = categories,
+            idempotencyKey = idempotencyKey,
+        )
+    }
 
     suspend fun submitSplitBytes(
         apiKey: String,
@@ -309,6 +332,7 @@ class DocumentApi(
     ): AppResult<DocumentJobSubmission> {
         val key = apiKey.trim()
         if (key.isEmpty()) return AppResult.Failure(AppError.MissingKey)
+        if (bytes.isEmpty()) return AppResult.Failure(AppError.BadRequest("Document file is empty"))
 
         val requestPayload = buildJsonObject {
             put(
@@ -361,8 +385,11 @@ class DocumentApi(
     ): AppResult<DocumentJobStatus> {
         val key = apiKey.trim()
         if (key.isEmpty()) return AppResult.Failure(AppError.MissingKey)
+        val safeJobId = jobId.trim()
+        if (safeJobId.isEmpty()) return AppResult.Failure(AppError.BadRequest("Missing job_id"))
+        val encodedId = java.net.URLEncoder.encode(safeJobId, "UTF-8")
         return try {
-            val response = httpClient.get("$baseUrl/doc-ai/v1/job/$jobId/status") {
+            val response = httpClient.get("$baseUrl/doc-ai/v1/job/$encodedId/status") {
                 header(AUTH_HEADER, key)
             }
             val body = response.bodyAsText()
@@ -380,7 +407,7 @@ class DocumentApi(
                 ?: obj["total_pages"]?.jsonPrimitive?.intOrNull
             AppResult.Success(
                 DocumentJobStatus(
-                    jobId = jobId,
+                    jobId = safeJobId,
                     status = status,
                     error = error,
                     pageCount = pages,
@@ -397,8 +424,11 @@ class DocumentApi(
     ): AppResult<String> {
         val key = apiKey.trim()
         if (key.isEmpty()) return AppResult.Failure(AppError.MissingKey)
+        val safeJobId = jobId.trim()
+        if (safeJobId.isEmpty()) return AppResult.Failure(AppError.BadRequest("Missing job_id"))
+        val encodedId = java.net.URLEncoder.encode(safeJobId, "UTF-8")
         return try {
-            val response = httpClient.get("$baseUrl/doc-ai/v1/job/$jobId/results") {
+            val response = httpClient.get("$baseUrl/doc-ai/v1/job/$encodedId/results") {
                 header(AUTH_HEADER, key)
             }
             val body = response.bodyAsText()
@@ -409,6 +439,12 @@ class DocumentApi(
         } catch (e: Exception) {
             AppResult.Failure(AppError.NetworkUnavailable(e.message ?: "Failed to fetch results"))
         }
+    }
+
+    private fun readFileSafely(file: File): ByteArray? = try {
+        if (!file.exists() || !file.isFile || file.length() <= 0L) null else file.readBytes()
+    } catch (_: Exception) {
+        null
     }
 
     suspend fun pollUntilTerminal(

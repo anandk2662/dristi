@@ -54,7 +54,9 @@ import com.dristi.app.platform.tools.DeleteNoteTool
 import com.dristi.app.platform.tools.DeleteOfflineTaskTool
 import com.dristi.app.platform.tools.DeleteReminderTool
 import com.dristi.app.platform.tools.DeleteScheduledTaskTool
+import com.dristi.app.platform.tools.DismissAlarmTool
 import com.dristi.app.platform.tools.DismissNotificationTool
+import com.dristi.app.platform.tools.DismissTimerTool
 import com.dristi.app.platform.tools.DndTool
 import com.dristi.app.platform.tools.ExtractDocumentTool
 import com.dristi.app.platform.tools.GetDeviceStatusTool
@@ -89,6 +91,9 @@ import com.dristi.app.platform.tools.SetVoiceLanguageTool
 import com.dristi.app.platform.tools.SetVoiceModelTool
 import com.dristi.app.platform.tools.SetVoiceSpeakerTool
 import com.dristi.app.platform.tools.SettingsTool
+import com.dristi.app.platform.tools.ShowAlarmsTool
+import com.dristi.app.platform.tools.ShowTimersTool
+import com.dristi.app.platform.tools.SnoozeAlarmTool
 import com.dristi.app.platform.tools.SnoozeReminderTool
 import com.dristi.app.platform.tools.TimerTool
 import com.dristi.app.platform.tools.UpdateEventTool
@@ -212,8 +217,13 @@ class AppContainer(context: Context) {
                     noteRepository = noteRepository,
                     documentRepository = documentRepository,
                 ),
-                AlarmTool(appContext, taskRepository),
-                TimerTool(appContext, taskRepository),
+                AlarmTool(appContext),
+                ShowAlarmsTool(appContext),
+                DismissAlarmTool(appContext),
+                SnoozeAlarmTool(appContext),
+                TimerTool(appContext),
+                ShowTimersTool(appContext),
+                DismissTimerTool(appContext),
                 DndTool(appContext),
                 VolumeTool(appContext),
                 SendNotificationTool(appContext, permissionChecker),
@@ -284,6 +294,7 @@ class AppContainer(context: Context) {
 
     private fun buildInteractiveChatService(
         settingsProvider: suspend () -> ApiSettings,
+        systemPrompt: String? = null,
         systemPromptProvider: (() -> String?)? = null,
     ): ChatService = OpenAiChatService(
         settingsProvider = settingsProvider,
@@ -292,12 +303,14 @@ class AppContainer(context: Context) {
             toolRegistry.execute(name, args, origin = ToolOrigin.INTERACTIVE)
         },
         includeTools = true,
+        systemPrompt = systemPrompt,
         systemPromptProvider = systemPromptProvider,
     )
 
     val chatService: ChatService by lazy {
         buildInteractiveChatService(
             settingsProvider = { settingsRepository.apiSettings.first() },
+            systemPrompt = TASK_DISTINCTION_SYSTEM_PROMPT,
         )
     }
 
@@ -313,6 +326,7 @@ class AppContainer(context: Context) {
                 toolRegistry.execute(name, args, origin = ToolOrigin.AGENT)
             },
             includeTools = true,
+            systemPrompt = TASK_DISTINCTION_SYSTEM_PROMPT,
         )
     }
 
@@ -400,5 +414,19 @@ class AppContainer(context: Context) {
             onQuotaExhausted = { usageStatsStore.markCreditsExhausted(true) },
             voiceSettingsResolver = voiceSettingsResolver,
         )
+    }
+
+    companion object {
+        const val TASK_DISTINCTION_SYSTEM_PROMPT =
+            "You are Dristi, a helpful Android assistant. Distinguish clearly between " +
+                "Offline Android system tasks (require NO internet/LLM: alarms, timers, " +
+                "reminders, notes, calendar, DND, volume, flashlight, ringer, display, " +
+                "contacts, call log, SMS, notifications, settings) and Online AI tasks " +
+                "(require internet/LLM reasoning). Always manage alarms and timers directly " +
+                "in Android's default Clock app via set_alarm, show_alarms, dismiss_alarm, " +
+                "snooze_alarm, get_next_alarm, set_timer, show_timers, and dismiss_timer—" +
+                "never treat alarms or timers as app-owned tasks. When scheduling future " +
+                "offline device actions, use create_offline_task; reserve create_scheduled_task " +
+                "strictly for tasks that require internet or LLM reasoning."
     }
 }
