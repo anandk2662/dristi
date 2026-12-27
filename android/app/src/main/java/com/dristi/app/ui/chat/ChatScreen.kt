@@ -106,6 +106,7 @@ import com.dristi.app.data.voice.SttSessionFactory
 import com.dristi.app.domain.lively.SttEngine
 import com.dristi.app.domain.scheduler.ScheduleCalculator
 import com.dristi.app.domain.tools.ConfirmationCoordinator
+import com.dristi.app.domain.voice.DictationEngine
 import com.dristi.app.platform.audio.OneShotDictation
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -127,6 +128,7 @@ import kotlinx.coroutines.launch
 fun ChatScreen(
     uiState: ChatUiState,
     sttSessionFactory: SttSessionFactory? = null,
+    dictateEngine: DictationEngine? = null,
     apiKeyProvider: (suspend () -> String)? = null,
     confirmationCoordinator: ConfirmationCoordinator? = null,
     onInputChange: (String) -> Unit,
@@ -167,10 +169,11 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
-    val dictation = remember(context, sttSessionFactory, apiKeyProvider) {
+    val dictation = remember(context, sttSessionFactory, dictateEngine, apiKeyProvider) {
         OneShotDictation(
             context = context,
             sttSessionFactory = sttSessionFactory,
+            dictateEngine = dictateEngine,
             apiKeyProvider = apiKeyProvider,
         )
     }
@@ -1282,6 +1285,7 @@ private fun engineDisplayLabel(engine: SttEngine): String = stringResource(
         SttEngine.ANDROID_ON_DEVICE -> R.string.dictation_engine_android
         SttEngine.GOOGLE -> R.string.dictation_engine_google
         SttEngine.SARVAM -> R.string.dictation_engine_sarvam
+        SttEngine.SARVAM_DICTATE -> R.string.dictation_engine_sarvam_dictate
     },
 )
 

@@ -1,13 +1,14 @@
 package com.dristi.app.domain.lively
 
 /**
- * Dictation STT engine used by the Chat composer mic button (one-shot dictation).
- * Defaults to [ANDROID_ON_DEVICE]; [SARVAM] (Saaras v4 realtime) is opt-in only.
+ * Dictation STT engine used by the Chat composer mic button and Note dictation.
+ * Defaults to [ANDROID_ON_DEVICE]; [SARVAM] (Saaras v4 realtime) and [SARVAM_DICTATE] are opt-in.
  */
 enum class SttEngine {
     ANDROID_ON_DEVICE,
     GOOGLE,
     SARVAM,
+    SARVAM_DICTATE,
 }
 
 enum class LivelyAiMode {

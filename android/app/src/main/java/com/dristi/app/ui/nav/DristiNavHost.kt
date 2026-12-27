@@ -196,6 +196,7 @@ fun DristiNavHost(
             ChatScreen(
                 uiState = uiState,
                 sttSessionFactory = container.sttClient,
+                dictateEngine = container.sarvamDictateClient,
                 apiKeyProvider = apiKeyProvider,
                 confirmationCoordinator = container.confirmationCoordinator,
                 onInputChange = viewModel::onInputChange,
@@ -339,9 +340,23 @@ fun DristiNavHost(
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val noteSttEngine by container.settingsRepository.sttEngine.collectAsStateWithLifecycle(
+                initialValue = com.dristi.app.domain.lively.SttEngine.ANDROID_ON_DEVICE,
+            )
+            val noteLanguage by container.settingsRepository.languageCode.collectAsStateWithLifecycle(
+                initialValue = com.dristi.app.data.settings.SettingsRepository.DEFAULT_LANGUAGE,
+            )
+            val noteApiKeyProvider: suspend () -> String = remember(container) {
+                { container.settingsRepository.apiKey.first() }
+            }
             NotesScreen(
                 uiState = uiState,
                 initialOpenNoteId = pendingOpenNoteId,
+                sttEngine = noteSttEngine,
+                languageCode = noteLanguage,
+                sttSessionFactory = container.sttClient,
+                dictateEngine = container.sarvamDictateClient,
+                apiKeyProvider = noteApiKeyProvider,
                 onSaveNote = viewModel::saveNote,
                 onDeleteNote = viewModel::deleteNote,
                 onClearFormError = viewModel::clearFormError,
@@ -470,6 +485,7 @@ fun DristiNavHost(
                 onBackClick = { navController.safePopBackStack() },
                 onTestConnectionClick = { viewModel.testConnection(context) },
                 onResetUsageStats = viewModel::resetUsageStats,
+                onTogglePrismRouter = viewModel::setPrismRouterEnabled,
             )
         }
     }

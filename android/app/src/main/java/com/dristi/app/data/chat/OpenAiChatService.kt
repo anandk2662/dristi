@@ -38,6 +38,7 @@ import kotlinx.serialization.json.JsonObject
 class OpenAiChatService(
     private val settingsProvider: suspend () -> ApiSettings,
     private val toolSchemasProvider: () -> List<JsonObject> = { emptyList() },
+    private val toolSchemasForMessageProvider: (suspend (userText: String) -> List<JsonObject>)? = null,
     private val toolExecutor: (suspend (name: String, args: JsonObject) -> ToolResult)? = null,
     private val includeTools: Boolean = false,
     private val systemPrompt: String? = null,
@@ -90,7 +91,18 @@ class OpenAiChatService(
         }
 
         val workingMessages = buildRequest(history = history, model = model).messages.toMutableList()
-        val tools = if (includeTools) toolSchemasProvider().takeIf { it.isNotEmpty() } else null
+        val tools = if (includeTools) {
+            val latestUserText = history.lastOrNull { it.role == Role.USER }?.text.orEmpty()
+            val resolved = if (toolSchemasForMessageProvider != null && latestUserText.isNotBlank()) {
+                runCatching { toolSchemasForMessageProvider.invoke(latestUserText) }
+                    .getOrElse { toolSchemasProvider() }
+            } else {
+                toolSchemasProvider()
+            }
+            resolved.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
         val collectedReasoning = mutableListOf<String>()
         val collectedToolCalls = mutableListOf<ToolCallRecord>()
 

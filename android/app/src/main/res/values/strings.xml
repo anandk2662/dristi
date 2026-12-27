@@ -567,4 +567,12 @@
     <string name="lively_fgs_notification_paused">Lively is paused</string>
     <string name="lively_fgs_notification_text">Tap to return to Lively</string>
     <string name="lively_fgs_action_stop">Stop</string>
+
+    <!-- Phase F: Prism Router & Dictate -->
+    <string name="dictation_engine_sarvam_dictate">Sarvam Dictate (polished)</string>
+    <string name="settings_section_ai_services">AI &amp; Services</string>
+    <string name="settings_prism_router_title">Fast router (Prism)</string>
+    <string name="settings_prism_router_desc">Filters tool schemas per message for faster, cheaper responses. Falls back automatically on error.</string>
+    <string name="notes_dictate_cd">Dictate note</string>
+    <string name="notes_dictating">Listening…</string>
 </resources>

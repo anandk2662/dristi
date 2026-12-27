@@ -40,6 +40,7 @@ data class SettingsUiState(
     val isTestingConnection: Boolean = false,
     val connectionTestStatus: ConnectionTestStatus? = null,
     val feedbackEvent: SettingsFeedback? = null,
+    val prismRouterEnabled: Boolean = true,
 )
 
 sealed interface ConnectionTestStatus {
@@ -71,6 +72,7 @@ class SettingsViewModel(
             val endpoint = settingsRepository.endpointUrl.first()
             val model = settingsRepository.model.first()
             val language = settingsRepository.languageCode.first()
+            val prismEnabled = settingsRepository.prismRouterEnabled.first()
             _uiState.update {
                 it.copy(
                     apiKey = "",
@@ -79,6 +81,7 @@ class SettingsViewModel(
                     model = model,
                     hasKey = hasKey,
                     languageCode = language,
+                    prismRouterEnabled = prismEnabled,
                 )
             }
         }
@@ -311,6 +314,13 @@ class SettingsViewModel(
                     feedbackEvent = SettingsFeedback.SAVED,
                 )
             }
+        }
+    }
+
+    fun setPrismRouterEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(prismRouterEnabled = enabled) }
+        viewModelScope.launch {
+            settingsRepository.setPrismRouterEnabled(enabled)
         }
     }
 
