@@ -14,6 +14,10 @@ class TaskRepository(
 ) {
     // --- AI Scheduled Tasks ---
     fun observeScheduledTasks(): Flow<List<ScheduledTaskEntity>> = dao.observeScheduledTasks()
+    fun observeScheduledTasksByConversation(conversationId: String): Flow<List<ScheduledTaskEntity>> =
+        dao.observeScheduledTasksByConversation(conversationId)
+    suspend fun getScheduledTasksByConversation(conversationId: String): List<ScheduledTaskEntity> =
+        dao.getScheduledTasksByConversation(conversationId)
     fun observeScheduledTask(id: String): Flow<ScheduledTaskEntity?> = dao.observeScheduledTask(id)
     suspend fun getScheduledTask(id: String): ScheduledTaskEntity? = dao.getScheduledTask(id)
     suspend fun getAllScheduledTasks(): List<ScheduledTaskEntity> = dao.getAllScheduledTasks()
@@ -26,6 +30,7 @@ class TaskRepository(
         schedule: ScheduleSpec,
         enabled: Boolean = true,
         createdBy: TaskCreator = TaskCreator.USER,
+        conversationId: String? = null,
     ): ScheduledTaskEntity {
         val now = clock()
         val existing = id?.let { dao.getScheduledTask(it) }
@@ -50,6 +55,7 @@ class TaskRepository(
             lastStatus = existing?.lastStatus ?: TaskStatus.PENDING.name,
             lastResult = existing?.lastResult,
             lastError = existing?.lastError,
+            conversationId = existing?.conversationId ?: conversationId?.takeIf { it.isNotBlank() },
             createdAt = existing?.createdAt ?: now,
         )
         dao.upsertScheduledTask(entity)
@@ -97,6 +103,8 @@ class TaskRepository(
         success: Boolean,
         result: String? = null,
         error: String? = null,
+        reasoning: String? = null,
+        toolTraceJson: String? = null,
     ): ScheduledTaskEntity? {
         val now = clock()
         val task = dao.getScheduledTask(id) ?: return null
@@ -110,6 +118,8 @@ class TaskRepository(
             lastStatus = if (success) TaskStatus.SUCCESS.name else TaskStatus.FAILED.name,
             lastResult = if (success) result else task.lastResult,
             lastError = if (success) null else error,
+            lastReasoning = reasoning ?: task.lastReasoning,
+            lastToolTraceJson = toolTraceJson ?: task.lastToolTraceJson,
         )
         dao.updateScheduledTask(updated)
         dao.insertRun(
@@ -122,6 +132,8 @@ class TaskRepository(
                 status = updated.lastStatus,
                 output = result,
                 error = error,
+                reasoning = reasoning,
+                toolTraceJson = toolTraceJson,
             ),
         )
         return updated
@@ -134,6 +146,10 @@ class TaskRepository(
 
     // --- Offline Device Tasks ---
     fun observeOfflineTasks(): Flow<List<OfflineTaskEntity>> = dao.observeOfflineTasks()
+    fun observeOfflineTasksByConversation(conversationId: String): Flow<List<OfflineTaskEntity>> =
+        dao.observeOfflineTasksByConversation(conversationId)
+    suspend fun getOfflineTasksByConversation(conversationId: String): List<OfflineTaskEntity> =
+        dao.getOfflineTasksByConversation(conversationId)
     fun observeOfflineTask(id: String): Flow<OfflineTaskEntity?> = dao.observeOfflineTask(id)
     suspend fun getOfflineTask(id: String): OfflineTaskEntity? = dao.getOfflineTask(id)
     suspend fun getAllOfflineTasks(): List<OfflineTaskEntity> = dao.getAllOfflineTasks()
@@ -147,6 +163,7 @@ class TaskRepository(
         schedule: ScheduleSpec,
         enabled: Boolean = true,
         createdBy: TaskCreator = TaskCreator.USER,
+        conversationId: String? = null,
     ): OfflineTaskEntity {
         val now = clock()
         val existing = id?.let { dao.getOfflineTask(it) }
@@ -172,6 +189,7 @@ class TaskRepository(
             lastStatus = existing?.lastStatus ?: TaskStatus.PENDING.name,
             lastResult = existing?.lastResult,
             lastError = existing?.lastError,
+            conversationId = existing?.conversationId ?: conversationId?.takeIf { it.isNotBlank() },
             createdAt = existing?.createdAt ?: now,
         )
         dao.upsertOfflineTask(entity)
@@ -266,4 +284,50 @@ class TaskRepository(
 
     fun observeRuns(taskId: String, limit: Int = 20): Flow<List<TaskRunEntity>> =
         dao.observeRunsForTask(taskId, limit)
+
+    // --- Device items ("On this device") ---
+    fun observeActiveDeviceItems(): Flow<List<DeviceItemEntity>> = dao.observeActiveDeviceItems()
+    suspend fun getActiveDeviceItems(): List<DeviceItemEntity> = dao.getActiveDeviceItems()
+    fun observeDeviceItemsByConversation(conversationId: String): Flow<List<DeviceItemEntity>> =
+        dao.observeDeviceItemsByConversation(conversationId)
+    suspend fun getDeviceItemsByConversation(conversationId: String): List<DeviceItemEntity> =
+        dao.getDeviceItemsByConversation(conversationId)
+
+    suspend fun recordDeviceItem(
+        kind: DeviceItemKind,
+        title: String,
+        timeMs: Long? = null,
+        externalId: String? = null,
+        conversationId: String? = null,
+    ): DeviceItemEntity {
+        val item = DeviceItemEntity(
+            id = UUID.randomUUID().toString(),
+            kind = kind.name,
+            title = title.trim().ifBlank { kind.name.lowercase().replace('_', ' ') },
+            timeMs = timeMs,
+            externalId = externalId?.takeIf { it.isNotBlank() },
+            conversationId = conversationId?.takeIf { it.isNotBlank() },
+            status = DeviceItemStatus.ACTIVE.name,
+            createdAt = clock(),
+        )
+        dao.upsertDeviceItem(item)
+        return item
+    }
+
+    suspend fun markDeviceItemStatus(id: String, status: DeviceItemStatus) {
+        dao.updateDeviceItemStatus(id, status.name)
+    }
+
+    suspend fun markDeviceItemStatusByExternal(
+        kind: DeviceItemKind,
+        externalId: String,
+        status: DeviceItemStatus,
+    ) {
+        if (externalId.isBlank()) return
+        dao.updateDeviceItemStatusByExternal(kind.name, externalId, status.name)
+    }
+
+    suspend fun expirePastDeviceItems(nowMs: Long = clock()) {
+        dao.markExpiredDeviceItemsDone(nowMs)
+    }
 }

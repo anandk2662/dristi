@@ -48,6 +48,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -55,6 +56,9 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,7 +70,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
 import com.dristi.app.R
+import com.dristi.app.data.chat.ToolTraceJson
+import com.dristi.app.data.scheduler.DeviceItemEntity
+import com.dristi.app.data.scheduler.DeviceItemKind
 import com.dristi.app.data.scheduler.OfflineTaskEntity
 import com.dristi.app.data.scheduler.ScheduledTaskEntity
 import com.dristi.app.data.scheduler.TaskRunEntity
@@ -76,7 +87,9 @@ import com.dristi.app.domain.scheduler.ScheduleSpec
 import com.dristi.app.domain.scheduler.TaskStatus
 import com.dristi.app.domain.scheduler.TaskType
 import com.dristi.app.domain.tools.Tool
+import com.dristi.app.platform.calendar.CalendarEventItem
 import com.dristi.app.ui.components.ConfirmDialog
+import com.dristi.app.ui.components.ToolTraceDropdown
 import com.dristi.app.ui.theme.DristiRadii
 import java.time.Instant
 import java.time.LocalDateTime
@@ -108,9 +121,26 @@ fun ScheduledTasksScreen(
     onToggleOfflineTask: (OfflineTaskEntity, Boolean) -> Unit,
     onRunOfflineTaskNow: (String) -> Unit,
     onDeleteOfflineTask: (String) -> Unit,
+    onRefreshUpcoming: () -> Unit = {},
+    onDismissDeviceItem: (DeviceItemEntity) -> Unit = {},
+    onOpenClockForItem: (DeviceItemEntity) -> Unit = {},
+    onOpenCalendarEvent: (CalendarEventItem) -> Unit = {},
     onClearFormError: () -> Unit,
     onBackClick: () -> Unit,
 ) {
+    val calendarPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { onRefreshUpcoming() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                onRefreshUpcoming()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var selectedTab by remember { mutableIntStateOf(if (initialOpenTaskType == TaskType.OFFLINE) 1 else 0) }
     var editingAiTask by remember { mutableStateOf<ScheduledTaskEntity?>(null) }
     var showAiForm by remember { mutableStateOf(false) }
@@ -203,20 +233,41 @@ fun ScheduledTasksScreen(
         },
     ) { innerPadding ->
         if (selectedTab == 0) {
-            if (uiState.aiTasks.isEmpty()) {
-                EmptyTasksPlaceholder(
-                    title = stringResource(R.string.scheduled_empty_title),
-                    subtitle = stringResource(R.string.scheduled_empty_subtitle),
-                    modifier = Modifier.padding(innerPadding),
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                item(key = "upcoming_calendar") {
+                    UpcomingCalendarSection(
+                        hasPermission = uiState.hasCalendarPermission,
+                        events = uiState.upcomingEvents,
+                        onRequestPermission = {
+                            calendarPermLauncher.launch(Manifest.permission.READ_CALENDAR)
+                        },
+                        onEventClick = onOpenCalendarEvent,
+                    )
+                }
+                item(key = "on_this_device") {
+                    OnThisDeviceSection(
+                        items = uiState.deviceItems,
+                        onDismissOrDelete = onDismissDeviceItem,
+                        onOpenClock = onOpenClockForItem,
+                    )
+                }
+                if (uiState.aiTasks.isEmpty()) {
+                    item(key = "empty_ai_tasks") {
+                        EmptyTasksPlaceholder(
+                            title = stringResource(R.string.scheduled_empty_title),
+                            subtitle = stringResource(R.string.scheduled_empty_subtitle),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 48.dp),
+                        )
+                    }
+                } else {
                     items(uiState.aiTasks, key = { it.id }) { task ->
                         TaskRowCard(
                             title = task.title,
@@ -335,6 +386,8 @@ fun ScheduledTasksScreen(
             status = fresh.statusEnum(),
             lastResult = fresh.lastResult,
             lastError = fresh.lastError,
+            lastReasoning = fresh.lastReasoning,
+            lastToolTraceJson = fresh.lastToolTraceJson,
             runs = uiState.selectedTaskRuns,
             onRunNow = { onRunAiTaskNow(fresh.id) },
             onDismiss = {
@@ -1024,6 +1077,187 @@ private fun buildScheduleSpec(
 }
 
 @Composable
+private fun UpcomingCalendarSection(
+    hasPermission: Boolean,
+    events: List<CalendarEventItem>,
+    onRequestPermission: () -> Unit,
+    onEventClick: (CalendarEventItem) -> Unit,
+) {
+    val fmt = remember { DateTimeFormatter.ofPattern("EEE, MMM d · HH:mm", Locale.US) }
+    val dayFmt = remember { DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US) }
+
+    Surface(
+        shape = RoundedCornerShape(DristiRadii.Card),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.calendar_upcoming_title),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            when {
+                !hasPermission -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.calendar_permission_prompt),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        TextButton(onClick = onRequestPermission) {
+                            Text("Allow")
+                        }
+                    }
+                }
+                events.isEmpty() -> {
+                    Text(
+                        text = stringResource(R.string.calendar_upcoming_empty),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                else -> {
+                    events.take(5).forEach { event ->
+                        val startDt = LocalDateTime.ofInstant(
+                            Instant.ofEpochMilli(event.startMs),
+                            ZoneId.systemDefault(),
+                        )
+                        val timeText = if (event.allDay) {
+                            "${startDt.format(dayFmt)} · All day"
+                        } else {
+                            startDt.format(fmt)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onEventClick(event) }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = event.title.ifBlank { "(Untitled event)" },
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (event.location.isNotBlank()) "$timeText · ${event.location}" else timeText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnThisDeviceSection(
+    items: List<DeviceItemEntity>,
+    onDismissOrDelete: (DeviceItemEntity) -> Unit,
+    onOpenClock: (DeviceItemEntity) -> Unit,
+) {
+    val fmt = remember { DateTimeFormatter.ofPattern("EEE, MMM d · HH:mm", Locale.US) }
+
+    Surface(
+        shape = RoundedCornerShape(DristiRadii.Card),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.device_items_title),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            if (items.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.device_items_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                items.forEach { item ->
+                    val kind = item.kindEnum()
+                    val kindLabel = when (kind) {
+                        DeviceItemKind.ALARM -> stringResource(R.string.device_item_kind_alarm)
+                        DeviceItemKind.TIMER -> stringResource(R.string.device_item_kind_timer)
+                        DeviceItemKind.CALENDAR_EVENT -> stringResource(R.string.device_item_kind_calendar)
+                        DeviceItemKind.REMINDER -> stringResource(R.string.device_item_kind_reminder)
+                    }
+                    val timeLabel = item.timeMs?.let { ms ->
+                        LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), ZoneId.systemDefault()).format(fmt)
+                    }
+                    val isClockItem = kind == DeviceItemKind.ALARM || kind == DeviceItemKind.TIMER
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (timeLabel != null) "$kindLabel · $timeLabel" else kindLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (isClockItem) {
+                            TextButton(onClick = { onOpenClock(item) }) {
+                                Text(stringResource(R.string.device_item_action_open_clock))
+                            }
+                        }
+                        TextButton(onClick = { onDismissOrDelete(item) }) {
+                            Text(
+                                text = stringResource(
+                                    if (isClockItem) R.string.device_item_action_dismiss
+                                    else R.string.device_item_action_delete,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun TaskDetailDialog(
     title: String,
     badge: String,
@@ -1033,11 +1267,14 @@ private fun TaskDetailDialog(
     status: TaskStatus,
     lastResult: String?,
     lastError: String?,
+    lastReasoning: String? = null,
+    lastToolTraceJson: String? = null,
     runs: List<TaskRunEntity>,
     onRunNow: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val fmt = remember { DateTimeFormatter.ofPattern("MMM d · HH:mm:ss", Locale.US) }
+    val traceRecords = remember(lastToolTraceJson) { ToolTraceJson.decode(lastToolTraceJson) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("$title · $badge") },
@@ -1045,13 +1282,20 @@ private fun TaskDetailDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = 460.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text("$scheduleSummary · Status: ${status.name}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 Text(primaryLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(primaryText, style = MaterialTheme.typography.bodyMedium)
+                if (!lastReasoning.isNullOrBlank() || traceRecords.isNotEmpty()) {
+                    ToolTraceDropdown(
+                        reasoning = lastReasoning,
+                        toolCalls = traceRecords,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 if (!lastResult.isNullOrBlank()) {
                     HorizontalDivider()
                     Text("Last result", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
