@@ -66,8 +66,11 @@ class AgentsClientsTest {
             assertNull("Must NOT send api-subscription-key to Voice Agents", seenSubKey)
             assertTrue(seenBody.contains("\"app_id\":\"app1\""))
             assertTrue(seenBody.contains("\"app_version\":2"))
+            assertTrue("connection_id must be nested under connection_config", seenBody.contains("\"connection_config\""))
             assertTrue(seenBody.contains("\"connection_id\":\"conn1\""))
+            assertTrue(seenBody.contains("\"agent_phone_number\":\"+919900000001\""))
             assertTrue(seenBody.contains("\"user_phone_number\":\"+919900000002\""))
+            assertFalse("Must not send undocumented metadata key", seenBody.contains("\"metadata\""))
         } finally {
             server.stop(0)
         }

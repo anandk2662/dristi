@@ -103,14 +103,8 @@ class CoworkClient(
         return nested?.let(::extractText)
     }
 
-    private fun mapHttpError(status: Int, body: String): AppError = when (status) {
-        401, 403 -> AppError.InvalidKey
-        402 -> AppError.InsufficientCredits
-        429 -> AppError.RateLimited(retryAfterSeconds = null)
-        400, 422 -> AppError.BadRequest(body.take(200))
-        404 -> AppError.NotFound(body.take(120))
-        else -> AppError.ServerError(status, body.take(200))
-    }
+    private fun mapHttpError(status: Int, body: String): AppError =
+        com.dristi.app.core.error.SarvamErrorParser.mapHttpError(status, body)
 
     companion object {
         const val DEFAULT_BASE_URL = "https://chat.sarvamclaw.sarvam.ai"

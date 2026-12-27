@@ -120,12 +120,9 @@ class MayuraClient(
                         )
                     }
                 }
-                HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden -> AppResult.Failure(AppError.InvalidKey)
-                HttpStatusCode.PaymentRequired -> AppResult.Failure(AppError.InsufficientCredits)
-                HttpStatusCode.TooManyRequests -> AppResult.Failure(AppError.RateLimited(null))
-                HttpStatusCode.BadRequest -> AppResult.Failure(AppError.BadRequest(body.take(180).ifBlank { null }))
-                HttpStatusCode.RequestTimeout, HttpStatusCode.GatewayTimeout -> AppResult.Failure(AppError.Timeout)
-                else -> AppResult.Failure(AppError.ServerError(response.status.value, body.take(180).ifBlank { null }))
+                else -> AppResult.Failure(
+                    com.dristi.app.core.error.SarvamErrorParser.mapHttpError(response.status.value, body),
+                )
             }
         } catch (e: Exception) {
             AppResult.Failure(AppError.NetworkUnavailable(e.message ?: "Translation failed"))

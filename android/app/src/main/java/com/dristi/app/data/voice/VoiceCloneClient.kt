@@ -2,6 +2,7 @@ package com.dristi.app.data.voice
 
 import com.dristi.app.core.error.AppError
 import com.dristi.app.core.error.AppResult
+import com.dristi.app.core.error.SarvamErrorParser
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
@@ -10,25 +11,19 @@ import io.ktor.client.request.forms.formData
 import io.ktor.client.request.forms.submitFormWithBinaryData
 import io.ktor.client.request.get
 import io.ktor.client.request.header
-import io.ktor.client.request.post
-import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
-import io.ktor.http.ContentType
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
-import io.ktor.http.contentType
 import java.net.URLEncoder
 import java.util.Base64
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 
 data class ClonedVoice(
     val voiceId: String,
@@ -41,8 +36,10 @@ data class ClonedVoice(
  * Separate from Bulbul `/text-to-speech`.
  *
  * Verified endpoints:
- * - POST `/voices/create` (multipart `file` 10-15s, `name`, `language` -> `voice_id`)
- * - POST `/voices/clone` (JSON `{ text, language_code, voice_id | ref_audio }` -> base64 audio)
+ * - POST `/voices/create` (multipart `file` ≥ 5s [10-15s recommended], `name`, `language`,
+ *   optional `remove_background_noise=true` -> `data.voice_id` or `voice_id`)
+ * - POST `/voices/clone` (**multipart/form-data**: `text`, optional `language_code`,
+ *   `output_audio_codec=wav`, `speech_sample_rate=22050`, and **exactly one** of `voice_id` or `ref_audio`)
  * - GET `/voices`
  * - DELETE `/voices/delete/{voice_id}`
  */
@@ -58,12 +55,13 @@ class VoiceCloneClient(
         fileName: String = "my_voice.wav",
         name: String = "My voice",
         language: String = "en-IN",
+        removeBackgroundNoise: Boolean = true,
     ): AppResult<ClonedVoice> {
         val key = apiKey.trim()
         if (key.isEmpty()) return AppResult.Failure(AppError.MissingKey)
-        if (audioBytes.isEmpty()) return AppResult.Failure(AppError.BadRequest("Voice sample is empty"))
-        val safeName = name.trim().ifEmpty { "My voice" }
-        val safeLang = language.trim().ifEmpty { "en-IN" }
+        if (audioBytes.isEmpty()) return AppResult.Failure(AppError.BadRequest("Voice sample is empty."))
+        val safeName = name.trim().ifEmpty { "My voice" }.take(100)
+        val safeLang = SarvamVoiceConfig.toTtsLanguageCode(language.trim().ifEmpty { "en-IN" })
         val normalizedBase = baseUrl.trimEnd('/')
 
         return try {
@@ -72,6 +70,7 @@ class VoiceCloneClient(
                 formData = formData {
                     append("name", safeName)
                     append("language", safeLang)
+                    append("remove_background_noise", removeBackgroundNoise.toString())
                     append(
                         "file",
                         audioBytes,
@@ -86,20 +85,23 @@ class VoiceCloneClient(
             }
             val body = response.bodyAsText()
             if (response.status.value !in 200..299) {
-                return AppResult.Failure(mapHttpError(response.status.value, body))
+                return AppResult.Failure(SarvamErrorParser.mapHttpError(response.status.value, body))
             }
             val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
                 ?: return AppResult.Failure(AppError.MalformedResponse("Invalid JSON from /voices/create"))
-            val voiceId = obj["voice_id"]?.jsonPrimitive?.contentOrNull?.trim()
-                ?: obj["id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val dataObj = obj["data"] as? JsonObject
+            val voiceId = (dataObj?.get("voice_id") ?: obj["voice_id"] ?: dataObj?.get("id") ?: obj["id"])
+                ?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             if (voiceId.isEmpty()) {
                 return AppResult.Failure(AppError.MalformedResponse("Missing voice_id from /voices/create"))
             }
+            val resolvedName = (dataObj?.get("name") ?: obj["name"])?.jsonPrimitive?.contentOrNull ?: safeName
+            val resolvedLang = (dataObj?.get("language") ?: obj["language"])?.jsonPrimitive?.contentOrNull ?: safeLang
             AppResult.Success(
                 ClonedVoice(
                     voiceId = voiceId,
-                    name = obj["name"]?.jsonPrimitive?.contentOrNull ?: safeName,
-                    language = obj["language"]?.jsonPrimitive?.contentOrNull ?: safeLang,
+                    name = resolvedName,
+                    language = resolvedLang,
                 ),
             )
         } catch (e: Exception) {
@@ -108,8 +110,8 @@ class VoiceCloneClient(
     }
 
     /**
-     * Synthesizes speech using a cloned voice.
-     * Contract rule: send **exactly one** of [voiceId] or [refAudioBase64].
+     * Synthesizes speech using a cloned voice via **multipart/form-data** (`POST /voices/clone`).
+     * Contract rule: send **exactly one** of [voiceId] or [refAudioBytes]/[refAudioBase64].
      */
     suspend fun cloneSynthesize(
         apiKey: String,
@@ -117,40 +119,60 @@ class VoiceCloneClient(
         languageCode: String,
         voiceId: String? = null,
         refAudioBase64: String? = null,
+        refAudioBytes: ByteArray? = null,
+        refAudioFileName: String = "reference.wav",
+        outputAudioCodec: String = DEFAULT_OUTPUT_CODEC,
+        speechSampleRate: Int = DEFAULT_SAMPLE_RATE,
     ): AppResult<ByteArray> {
         val key = apiKey.trim()
         if (key.isEmpty()) return AppResult.Failure(AppError.MissingKey)
         val trimmedText = text.trim()
-        if (trimmedText.isEmpty()) return AppResult.Failure(AppError.BadRequest("Text is required"))
+        if (trimmedText.isEmpty()) return AppResult.Failure(AppError.BadRequest("Text is required."))
 
         val cleanVoiceId = voiceId?.trim()?.takeIf { it.isNotEmpty() }
-        val cleanRefAudio = refAudioBase64?.trim()?.takeIf { it.isNotEmpty() }
-        if ((cleanVoiceId == null) == (cleanRefAudio == null)) {
+        val resolvedRefBytes = refAudioBytes?.takeIf { it.isNotEmpty() }
+            ?: refAudioBase64?.trim()?.takeIf { it.isNotEmpty() }?.let { b64 ->
+                runCatching { Base64.getDecoder().decode(b64) }.getOrNull()
+                    ?: return AppResult.Failure(AppError.BadRequest("Invalid base64 reference audio."))
+            }
+        if ((cleanVoiceId == null) == (resolvedRefBytes == null)) {
             return AppResult.Failure(
-                AppError.BadRequest("Specify exactly one of voice_id or ref_audio"),
+                AppError.BadRequest("Specify exactly one of voice_id or ref_audio."),
             )
         }
 
         val normalizedBase = baseUrl.trimEnd('/')
-        val payload = buildJsonObject {
-            put("text", trimmedText)
-            put("language_code", SarvamVoiceConfig.toTtsLanguageCode(languageCode))
-            if (cleanVoiceId != null) {
-                put("voice_id", cleanVoiceId)
-            } else if (cleanRefAudio != null) {
-                put("ref_audio", cleanRefAudio)
-            }
-        }.toString()
+        val safeLang = SarvamVoiceConfig.toTtsLanguageCode(languageCode)
 
         return try {
-            val response = httpClient.post("$normalizedBase/voices/clone") {
+            val response = httpClient.submitFormWithBinaryData(
+                url = "$normalizedBase/voices/clone",
+                formData = formData {
+                    append("text", trimmedText.take(MAX_CLONE_TEXT_CHARS))
+                    if (safeLang.isNotBlank()) {
+                        append("language_code", safeLang)
+                    }
+                    append("output_audio_codec", outputAudioCodec)
+                    append("speech_sample_rate", speechSampleRate.toString())
+                    if (cleanVoiceId != null) {
+                        append("voice_id", cleanVoiceId)
+                    } else if (resolvedRefBytes != null) {
+                        append(
+                            "ref_audio",
+                            resolvedRefBytes,
+                            Headers.build {
+                                append(HttpHeaders.ContentType, "audio/wav")
+                                append(HttpHeaders.ContentDisposition, "filename=\"$refAudioFileName\"")
+                            },
+                        )
+                    }
+                },
+            ) {
                 header(AUTH_HEADER, key)
-                contentType(ContentType.Application.Json)
-                setBody(payload)
             }
             val ct = response.headers[HttpHeaders.ContentType].orEmpty()
             if (response.status.value !in 200..299) {
-                return AppResult.Failure(mapHttpError(response.status.value, response.bodyAsText()))
+                return AppResult.Failure(SarvamErrorParser.mapHttpError(response.status.value, response.bodyAsText()))
             }
             if (ct.contains("audio/", ignoreCase = true) || ct.contains("octet-stream", ignoreCase = true)) {
                 val raw = response.bodyAsBytes()
@@ -161,9 +183,11 @@ class VoiceCloneClient(
             val body = response.bodyAsText()
             val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
                 ?: return AppResult.Failure(AppError.MalformedResponse("Invalid JSON from /voices/clone"))
-            val b64 = obj["audio"]?.jsonPrimitive?.contentOrNull
-                ?: obj["audio_base64"]?.jsonPrimitive?.contentOrNull
-                ?: (obj["audios"] as? JsonArray)?.firstOrNull()?.jsonPrimitive?.contentOrNull
+            val dataObj = obj["data"] as? JsonObject
+            val b64 = (obj["audio"] ?: dataObj?.get("audio"))?.jsonPrimitive?.contentOrNull
+                ?: (obj["audio_base64"] ?: dataObj?.get("audio_base64"))?.jsonPrimitive?.contentOrNull
+                ?: ((obj["audios"] ?: dataObj?.get("audios")) as? JsonArray)
+                    ?.firstOrNull()?.jsonPrimitive?.contentOrNull
             if (b64.isNullOrBlank()) {
                 return AppResult.Failure(AppError.MalformedResponse("Missing audio field in /voices/clone response"))
             }
@@ -186,13 +210,14 @@ class VoiceCloneClient(
             }
             val body = response.bodyAsText()
             if (response.status.value !in 200..299) {
-                return AppResult.Failure(mapHttpError(response.status.value, body))
+                return AppResult.Failure(SarvamErrorParser.mapHttpError(response.status.value, body))
             }
             val element = runCatching { json.parseToJsonElement(body) }.getOrNull()
                 ?: return AppResult.Failure(AppError.MalformedResponse("Invalid JSON from /voices"))
             val array: JsonArray = when (element) {
                 is JsonArray -> element
                 is JsonObject -> element["voices"] as? JsonArray
+                    ?: (element["data"] as? JsonObject)?.get("voices") as? JsonArray
                     ?: element["data"] as? JsonArray
                     ?: JsonArray(emptyList())
                 else -> JsonArray(emptyList())
@@ -218,7 +243,7 @@ class VoiceCloneClient(
         val key = apiKey.trim()
         if (key.isEmpty()) return AppResult.Failure(AppError.MissingKey)
         val cleanId = voiceId.trim()
-        if (cleanId.isEmpty()) return AppResult.Failure(AppError.BadRequest("voice_id is required"))
+        if (cleanId.isEmpty()) return AppResult.Failure(AppError.BadRequest("voice_id is required."))
         val encoded = URLEncoder.encode(cleanId, "UTF-8")
         val normalizedBase = baseUrl.trimEnd('/')
 
@@ -227,7 +252,7 @@ class VoiceCloneClient(
                 header(AUTH_HEADER, key)
             }
             if (response.status.value !in 200..299) {
-                return AppResult.Failure(mapHttpError(response.status.value, response.bodyAsText()))
+                return AppResult.Failure(SarvamErrorParser.mapHttpError(response.status.value, response.bodyAsText()))
             }
             AppResult.Success(Unit)
         } catch (e: Exception) {
@@ -235,18 +260,16 @@ class VoiceCloneClient(
         }
     }
 
-    private fun mapHttpError(status: Int, body: String): AppError = when (status) {
-        401, 403 -> AppError.InvalidKey
-        402 -> AppError.InsufficientCredits
-        429 -> AppError.RateLimited(retryAfterSeconds = null)
-        400, 422 -> AppError.BadRequest(body.take(200))
-        404 -> AppError.NotFound(body.take(120))
-        else -> AppError.ServerError(status, body.take(200))
-    }
-
     companion object {
         const val DEFAULT_BASE_URL = "https://api.sarvam.ai"
         const val AUTH_HEADER = "api-subscription-key"
+        const val DEFAULT_OUTPUT_CODEC = "wav"
+        const val DEFAULT_SAMPLE_RATE = SarvamVoiceConfig.TTS_SAMPLE_RATE
+        const val MAX_CLONE_TEXT_CHARS = 1_000
+        const val MIN_SAMPLE_SECONDS = 5
+        const val MAX_SAMPLE_SECONDS = 15
+        const val SAMPLE_RATE_RECORD = 16_000
+        const val BYTES_PER_SECOND_PCM16 = SAMPLE_RATE_RECORD * 2
 
         /**
          * Strips a 44-byte RIFF/WAVE header if present so AudioTrack plays raw PCM16 cleanly.

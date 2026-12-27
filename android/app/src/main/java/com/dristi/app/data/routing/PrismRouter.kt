@@ -97,13 +97,9 @@ class PrismRouter(
             val body = response.bodyAsText()
             when (response.status) {
                 HttpStatusCode.OK -> parseResponse(body, options)
-                HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden -> AppResult.Failure(AppError.InvalidKey)
-                HttpStatusCode.PaymentRequired -> AppResult.Failure(AppError.InsufficientCredits)
-                HttpStatusCode.TooManyRequests -> AppResult.Failure(AppError.RateLimited(null))
-                HttpStatusCode.RequestTimeout, HttpStatusCode.GatewayTimeout, HttpStatusCode.ServiceUnavailable ->
-                    AppResult.Failure(AppError.Timeout)
+                HttpStatusCode.ServiceUnavailable -> AppResult.Failure(AppError.Timeout)
                 else -> AppResult.Failure(
-                    AppError.ServerError(response.status.value, body.take(180).ifBlank { null }),
+                    com.dristi.app.core.error.SarvamErrorParser.mapHttpError(response.status.value, body),
                 )
             }
         } catch (e: Exception) {

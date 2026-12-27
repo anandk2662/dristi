@@ -72,10 +72,15 @@ class VoiceAgentsClient(
                     if (verInt != null) {
                         put("app_version", verInt)
                     } else {
-                        put("app_version", effectiveConfig.appVersion.trim().ifEmpty { "1" })
+                        put("app_version", 1)
                     }
-                    put("connection_id", effectiveConfig.connectionId.trim())
-                    put("agent_phone_number", effectiveConfig.agentPhoneNumber.trim())
+                    put(
+                        "connection_config",
+                        buildJsonObject {
+                            put("connection_id", effectiveConfig.connectionId.trim())
+                            put("agent_phone_number", effectiveConfig.agentPhoneNumber.trim())
+                        },
+                    )
                 },
             )
             put(
@@ -84,15 +89,6 @@ class VoiceAgentsClient(
                     put("user_phone_number", targetPhone)
                 },
             )
-            if (message.isNotBlank() || language.isNotBlank()) {
-                put(
-                    "metadata",
-                    buildJsonObject {
-                        if (message.isNotBlank()) put("message", message.trim())
-                        if (language.isNotBlank()) put("language", language.trim())
-                    },
-                )
-            }
         }.toString()
 
         return try {
@@ -118,14 +114,8 @@ class VoiceAgentsClient(
         }
     }
 
-    private fun mapHttpError(status: Int, body: String): AppError = when (status) {
-        401, 403 -> AppError.InvalidKey
-        402 -> AppError.InsufficientCredits
-        429 -> AppError.RateLimited(retryAfterSeconds = null)
-        400, 422 -> AppError.BadRequest(body.take(200))
-        404 -> AppError.NotFound(body.take(120))
-        else -> AppError.ServerError(status, body.take(200))
-    }
+    private fun mapHttpError(status: Int, body: String): AppError =
+        com.dristi.app.core.error.SarvamErrorParser.mapHttpError(status, body)
 
     companion object {
         const val DEFAULT_BASE_URL = "https://apps.sarvam.ai"

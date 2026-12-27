@@ -655,14 +655,20 @@ class DocumentApi(
         mimeType: String,
         sourceLanguageCode: String,
         targetLanguageCode: String,
-        exportFormat: String = "md",
+        exportFormat: String? = null,
     ): AppResult<DocumentTranslateResult> {
         val key = apiKey.trim()
         if (key.isEmpty()) return AppResult.Failure(AppError.MissingKey)
-        if (bytes.isEmpty()) return AppResult.Failure(AppError.BadRequest("Document file is empty"))
+        if (bytes.isEmpty()) return AppResult.Failure(AppError.BadRequest("Document file is empty."))
         val safeTarget = targetLanguageCode.trim()
-        if (safeTarget.isEmpty()) return AppResult.Failure(AppError.BadRequest("Target language is required"))
+        if (safeTarget.isEmpty()) return AppResult.Failure(AppError.BadRequest("Target language is required."))
         val safeSource = sourceLanguageCode.trim().ifEmpty { "en-IN" }
+        val lowerName = fileName.lowercase()
+        val resolvedFormat = exportFormat?.trim()?.takeIf { it.isNotEmpty() }
+            ?: when {
+                lowerName.endsWith(".md") || lowerName.endsWith(".markdown") -> "md"
+                else -> "txt"
+            }
 
         return try {
             // Step 1: Create translation job
@@ -711,7 +717,7 @@ class DocumentApi(
                 return AppResult.Failure(mapHttpError(startResp.status.value, startResp.bodyAsText()))
             }
 
-            // Step 4: Poll live-status until translations[].state == "Completed"
+            // Step 4: Poll live-status until translations[].state == "Completed" (per target_language_code)
             var translationCompleted = false
             for (attempt in 0 until maxPollAttempts) {
                 val statusResp = httpClient.get("$baseUrl/translate/document/jobs/$jobId/live-status") {
@@ -726,32 +732,38 @@ class DocumentApi(
                 val translations = statusJson["translations"] as? JsonArray
                 val targetEntry = translations?.firstOrNull { el ->
                     val obj = el as? JsonObject ?: return@firstOrNull false
-                    val lang = obj["language_code"]?.jsonPrimitive?.contentOrNull
+                    val lang = obj["target_language_code"]?.jsonPrimitive?.contentOrNull
+                        ?: obj["language_code"]?.jsonPrimitive?.contentOrNull
                         ?: obj["lang"]?.jsonPrimitive?.contentOrNull
                     lang == null || lang.equals(safeTarget, ignoreCase = true)
                 } as? JsonObject
                 val targetState = targetEntry?.get("state")?.jsonPrimitive?.contentOrNull.orEmpty()
 
                 if (targetState.equals("Completed", ignoreCase = true) ||
-                    (translations == null && jobState.equals("Completed", ignoreCase = true))
+                    (translations == null &&
+                        (jobState.equals("Completed", ignoreCase = true) ||
+                            jobState.equals("PartiallyCompleted", ignoreCase = true)))
                 ) {
                     translationCompleted = true
                     break
                 }
                 if (targetState.equals("Failed", ignoreCase = true) ||
-                    jobState.equals("Failed", ignoreCase = true)
+                    jobState.equals("Failed", ignoreCase = true) ||
+                    (jobState.equals("PartiallyCompleted", ignoreCase = true) &&
+                        !targetState.equals("Running", ignoreCase = true) &&
+                        !targetState.equals("Pending", ignoreCase = true))
                 ) {
                     return AppResult.Failure(AppError.ServerError(500, "Document translation job failed"))
                 }
-                if (attempt < maxPollAttempts - 1) delay(pollDelayMs)
+                if (attempt < maxPollAttempts - 1 && pollDelayMs > 0L) delay(pollDelayMs)
             }
             if (!translationCompleted) {
                 return AppResult.Failure(AppError.Timeout)
             }
 
-            // Step 5: Request export
+            // Step 5: Request export (PDF supports pdf/docx/html/txt/epub; MD/TXT keep native format)
             val exportResp = httpClient.post(
-                "$baseUrl/translate/document/jobs/$jobId/export?lang=$safeTarget&format=$exportFormat",
+                "$baseUrl/translate/document/jobs/$jobId/export?lang=$safeTarget&format=$resolvedFormat",
             ) {
                 header(AUTH_HEADER, key)
             }
@@ -762,7 +774,7 @@ class DocumentApi(
             // Step 6: Poll export/status and download output
             var downloadUrl: String? = null
             for (attempt in 0 until maxPollAttempts) {
-                val exportStatusResp = httpClient.get("$baseUrl/translate/document/jobs/$jobId/export/status") {
+                val exportStatusResp = httpClient.get("$baseUrl/translate/document/jobs/$jobId/export/status?lang=$safeTarget") {
                     header(AUTH_HEADER, key)
                 }
                 val exportStatusText = exportStatusResp.bodyAsText()
@@ -779,7 +791,7 @@ class DocumentApi(
                 if (exportState.equals("Failed", ignoreCase = true)) {
                     return AppResult.Failure(AppError.ServerError(500, "Document translation export failed"))
                 }
-                if (attempt < maxPollAttempts - 1) delay(pollDelayMs)
+                if (attempt < maxPollAttempts - 1 && pollDelayMs > 0L) delay(pollDelayMs)
             }
             val resolvedUrl = downloadUrl?.takeIf { it.isNotBlank() }
                 ?: return AppResult.Failure(AppError.Timeout)
@@ -816,22 +828,9 @@ class DocumentApi(
     }
 
     private fun mapHttpError(status: Int, body: String): AppError = when (status) {
-        401, 403 -> AppError.InvalidKey
-        402 -> AppError.InsufficientCredits
-        429 -> AppError.RateLimited(null)
-        400, 422 -> AppError.BadRequest(extractErrorMessage(body))
         409 -> AppError.ServerError(409, "Results are not ready yet — please retry shortly.")
-        404 -> AppError.NotFound(extractErrorMessage(body))
-        else -> AppError.ServerError(status, extractErrorMessage(body))
+        else -> com.dristi.app.core.error.SarvamErrorParser.mapHttpError(status, body)
     }
-
-    private fun extractErrorMessage(body: String): String? =
-        runCatching {
-            val obj = json.parseToJsonElement(body).jsonObject
-            obj["message"]?.jsonPrimitive?.contentOrNull
-                ?: obj["error"]?.jsonPrimitive?.contentOrNull
-                ?: obj["detail"]?.jsonPrimitive?.contentOrNull
-        }.getOrNull()?.take(160)
 
     companion object {
         const val DEFAULT_BASE_URL = "https://api.sarvam.ai"
