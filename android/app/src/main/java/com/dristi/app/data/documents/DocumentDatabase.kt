@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [DocumentEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class DocumentDatabase : RoomDatabase() {
@@ -56,6 +56,13 @@ abstract class DocumentDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                ensureColumn(db, "translatedMarkdown", "TEXT")
+                ensureColumn(db, "translatedLanguage", "TEXT")
+            }
+        }
+
         @Volatile
         private var instance: DocumentDatabase? = null
 
@@ -66,7 +73,7 @@ abstract class DocumentDatabase : RoomDatabase() {
                     DocumentDatabase::class.java,
                     DB_NAME,
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { instance = it }
             }

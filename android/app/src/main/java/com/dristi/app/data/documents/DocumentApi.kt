@@ -9,11 +9,16 @@ import io.ktor.client.request.forms.formData
 import io.ktor.client.request.forms.submitFormWithBinaryData
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.put
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
@@ -61,6 +66,13 @@ data class DocumentParseResult(
 data class DocumentExtractResult(
     val jobId: String,
     val extractedJson: String,
+)
+
+data class DocumentTranslateResult(
+    val jobId: String,
+    val targetLanguage: String,
+    val translatedContent: String,
+    val downloadUrl: String? = null,
 )
 
 /**
@@ -624,6 +636,169 @@ class DocumentApi(
                 documentRef = obj["document_ref"]?.jsonPrimitive?.contentOrNull,
                 reviewRequired = obj["review_required"]?.jsonPrimitive?.booleanOrNull ?: false,
             )
+        }
+    }
+
+    /**
+     * Verified 6-step async Sarvam Document AI Translate pipeline:
+     * 1. POST `/translate/document/jobs` -> `{ job_id, upload_url }`
+     * 2. PUT `<upload_url>` with `Content-Type` and `x-ms-blob-type: BlockBlob`
+     * 3. POST `/translate/document/jobs/{job_id}/start`
+     * 4. Poll GET `/translate/document/jobs/{job_id}/live-status` until `translations[].state == "Completed"`
+     * 5. POST `/translate/document/jobs/{job_id}/export?lang={code}&format={fmt}`
+     * 6. Poll GET `/translate/document/jobs/{job_id}/export/status` until `export_state == "Completed"` -> download URL
+     */
+    suspend fun translateDocumentBytes(
+        apiKey: String,
+        fileName: String,
+        bytes: ByteArray,
+        mimeType: String,
+        sourceLanguageCode: String,
+        targetLanguageCode: String,
+        exportFormat: String = "md",
+    ): AppResult<DocumentTranslateResult> {
+        val key = apiKey.trim()
+        if (key.isEmpty()) return AppResult.Failure(AppError.MissingKey)
+        if (bytes.isEmpty()) return AppResult.Failure(AppError.BadRequest("Document file is empty"))
+        val safeTarget = targetLanguageCode.trim()
+        if (safeTarget.isEmpty()) return AppResult.Failure(AppError.BadRequest("Target language is required"))
+        val safeSource = sourceLanguageCode.trim().ifEmpty { "en-IN" }
+
+        return try {
+            // Step 1: Create translation job
+            val createBody = buildJsonObject {
+                put("source_language_code", safeSource)
+                put(
+                    "target_language_codes",
+                    buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive(safeTarget)) },
+                )
+                put("original_filename", fileName.ifBlank { "document.pdf" })
+            }.toString()
+
+            val createResp = httpClient.post("$baseUrl/translate/document/jobs") {
+                header(AUTH_HEADER, key)
+                contentType(ContentType.Application.Json)
+                setBody(createBody)
+            }
+            val createText = createResp.bodyAsText()
+            if (createResp.status.value !in 200..299) {
+                return AppResult.Failure(mapHttpError(createResp.status.value, createText))
+            }
+            val createJson = json.parseToJsonElement(createText).jsonObject
+            val jobId = createJson["job_id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val uploadUrl = createJson["upload_url"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (jobId.isEmpty() || uploadUrl.isEmpty()) {
+                return AppResult.Failure(AppError.MalformedResponse("Missing job_id or upload_url from translate job"))
+            }
+
+            // Step 2: Upload raw document bytes to Azure Blob SAS upload_url
+            val putResp = httpClient.put(uploadUrl) {
+                header(HttpHeaders.ContentType, mimeType.ifBlank { "application/octet-stream" })
+                header("x-ms-blob-type", "BlockBlob")
+                setBody(bytes)
+            }
+            if (putResp.status.value !in 200..299) {
+                return AppResult.Failure(
+                    AppError.ServerError(putResp.status.value, "Failed uploading document to translation storage"),
+                )
+            }
+
+            // Step 3: Start job
+            val startResp = httpClient.post("$baseUrl/translate/document/jobs/$jobId/start") {
+                header(AUTH_HEADER, key)
+            }
+            if (startResp.status.value !in 200..299) {
+                return AppResult.Failure(mapHttpError(startResp.status.value, startResp.bodyAsText()))
+            }
+
+            // Step 4: Poll live-status until translations[].state == "Completed"
+            var translationCompleted = false
+            for (attempt in 0 until maxPollAttempts) {
+                val statusResp = httpClient.get("$baseUrl/translate/document/jobs/$jobId/live-status") {
+                    header(AUTH_HEADER, key)
+                }
+                val statusText = statusResp.bodyAsText()
+                if (statusResp.status.value !in 200..299) {
+                    return AppResult.Failure(mapHttpError(statusResp.status.value, statusText))
+                }
+                val statusJson = json.parseToJsonElement(statusText).jsonObject
+                val jobState = statusJson["job_state"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val translations = statusJson["translations"] as? JsonArray
+                val targetEntry = translations?.firstOrNull { el ->
+                    val obj = el as? JsonObject ?: return@firstOrNull false
+                    val lang = obj["language_code"]?.jsonPrimitive?.contentOrNull
+                        ?: obj["lang"]?.jsonPrimitive?.contentOrNull
+                    lang == null || lang.equals(safeTarget, ignoreCase = true)
+                } as? JsonObject
+                val targetState = targetEntry?.get("state")?.jsonPrimitive?.contentOrNull.orEmpty()
+
+                if (targetState.equals("Completed", ignoreCase = true) ||
+                    (translations == null && jobState.equals("Completed", ignoreCase = true))
+                ) {
+                    translationCompleted = true
+                    break
+                }
+                if (targetState.equals("Failed", ignoreCase = true) ||
+                    jobState.equals("Failed", ignoreCase = true)
+                ) {
+                    return AppResult.Failure(AppError.ServerError(500, "Document translation job failed"))
+                }
+                if (attempt < maxPollAttempts - 1) delay(pollDelayMs)
+            }
+            if (!translationCompleted) {
+                return AppResult.Failure(AppError.Timeout)
+            }
+
+            // Step 5: Request export
+            val exportResp = httpClient.post(
+                "$baseUrl/translate/document/jobs/$jobId/export?lang=$safeTarget&format=$exportFormat",
+            ) {
+                header(AUTH_HEADER, key)
+            }
+            if (exportResp.status.value !in 200..299) {
+                return AppResult.Failure(mapHttpError(exportResp.status.value, exportResp.bodyAsText()))
+            }
+
+            // Step 6: Poll export/status and download output
+            var downloadUrl: String? = null
+            for (attempt in 0 until maxPollAttempts) {
+                val exportStatusResp = httpClient.get("$baseUrl/translate/document/jobs/$jobId/export/status") {
+                    header(AUTH_HEADER, key)
+                }
+                val exportStatusText = exportStatusResp.bodyAsText()
+                if (exportStatusResp.status.value !in 200..299) {
+                    return AppResult.Failure(mapHttpError(exportStatusResp.status.value, exportStatusText))
+                }
+                val exportStatusJson = json.parseToJsonElement(exportStatusText).jsonObject
+                val exportState = exportStatusJson["export_state"]?.jsonPrimitive?.contentOrNull
+                    ?: exportStatusJson["state"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (exportState.equals("Completed", ignoreCase = true)) {
+                    downloadUrl = exportStatusJson["download_url"]?.jsonPrimitive?.contentOrNull
+                    break
+                }
+                if (exportState.equals("Failed", ignoreCase = true)) {
+                    return AppResult.Failure(AppError.ServerError(500, "Document translation export failed"))
+                }
+                if (attempt < maxPollAttempts - 1) delay(pollDelayMs)
+            }
+            val resolvedUrl = downloadUrl?.takeIf { it.isNotBlank() }
+                ?: return AppResult.Failure(AppError.Timeout)
+
+            val downloaded = httpClient.get(resolvedUrl)
+            if (downloaded.status.value !in 200..299) {
+                return AppResult.Failure(AppError.ServerError(downloaded.status.value, "Failed downloading translated document"))
+            }
+            val content = downloaded.bodyAsText()
+            AppResult.Success(
+                DocumentTranslateResult(
+                    jobId = jobId,
+                    targetLanguage = safeTarget,
+                    translatedContent = content,
+                    downloadUrl = resolvedUrl,
+                ),
+            )
+        } catch (e: Exception) {
+            AppResult.Failure(AppError.NetworkUnavailable(e.message ?: "Document translate failed"))
         }
     }
 

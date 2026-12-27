@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -87,6 +88,7 @@ class ChatViewModel(
     private val documentPreprocessor: DocumentPreprocessor? = null,
     private val taskRepository: TaskRepository? = null,
     private val noteRepository: NoteRepository? = null,
+    private val translationProvider: com.dristi.app.domain.translate.TranslationProvider? = null,
 ) : ViewModel() {
 
     private val activeConversationId = MutableStateFlow<String?>(null)
@@ -674,6 +676,37 @@ class ChatViewModel(
         }
     }
 
+    fun translateMessage(messageId: String, targetLanguageCode: String) {
+        val provider = translationProvider ?: return
+        val message = _uiState.value.messages.firstOrNull { it.id == messageId } ?: return
+        viewModelScope.launch {
+            val apiKey = settingsRepository.apiKey.first().trim()
+            if (apiKey.isEmpty()) {
+                _uiState.update { it.copy(error = AppError.MissingKey) }
+                return@launch
+            }
+            val result = withContext(Dispatchers.IO) {
+                provider.translate(
+                    apiKey = apiKey,
+                    text = message.text,
+                    targetLanguageCode = targetLanguageCode,
+                )
+            }
+            when (result) {
+                is com.dristi.app.core.error.AppResult.Success -> {
+                    chatRepository.saveMessageTranslation(
+                        messageId = messageId,
+                        translatedText = result.value.translatedText,
+                        translatedLanguage = targetLanguageCode,
+                    )
+                }
+                is com.dristi.app.core.error.AppResult.Failure -> {
+                    _uiState.update { it.copy(error = result.error) }
+                }
+            }
+        }
+    }
+
     class Factory(
         private val context: Context,
         private val chatRepository: ChatRepository,
@@ -683,6 +716,7 @@ class ChatViewModel(
         private val documentPreprocessor: DocumentPreprocessor? = null,
         private val taskRepository: TaskRepository? = null,
         private val noteRepository: NoteRepository? = null,
+        private val translationProvider: com.dristi.app.domain.translate.TranslationProvider? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -695,6 +729,7 @@ class ChatViewModel(
                 documentPreprocessor,
                 taskRepository,
                 noteRepository,
+                translationProvider,
             ) as T
     }
 

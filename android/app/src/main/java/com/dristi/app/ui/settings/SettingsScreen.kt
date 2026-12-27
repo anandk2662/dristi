@@ -100,6 +100,7 @@ fun SettingsScreen(
     onTestConnectionClick: () -> Unit = {},
     onResetUsageStats: () -> Unit = {},
     onTogglePrismRouter: (Boolean) -> Unit = {},
+    onToggleMayuraDisplayText: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -328,6 +329,33 @@ fun SettingsScreen(
                     Switch(
                         checked = uiState.prismRouterEnabled,
                         onCheckedChange = onTogglePrismRouter,
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 60.dp)
+                        .clickable(role = Role.Switch) { onToggleMayuraDisplayText(!uiState.mayuraDisplayText) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_mayura_display_title),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_mayura_display_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = uiState.mayuraDisplayText,
+                        onCheckedChange = onToggleMayuraDisplayText,
                     )
                 }
             }

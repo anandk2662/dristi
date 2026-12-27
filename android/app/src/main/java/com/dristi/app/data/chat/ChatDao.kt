@@ -59,6 +59,9 @@ interface ChatDao {
     @Query("UPDATE messages SET content = :content, status = :status, reasoning = :reasoning WHERE id = :id")
     suspend fun updateMessage(id: String, content: String, status: String, reasoning: String?)
 
+    @Query("UPDATE messages SET translatedText = :translatedText, translatedLanguage = :translatedLanguage WHERE id = :id")
+    suspend fun updateMessageTranslation(id: String, translatedText: String?, translatedLanguage: String?)
+
     @Query("UPDATE conversations SET title = :title, updatedAt = :now WHERE id = :id")
     suspend fun renameConversation(id: String, title: String, now: Long)
 

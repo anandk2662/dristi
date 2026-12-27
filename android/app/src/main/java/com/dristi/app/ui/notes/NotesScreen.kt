@@ -77,6 +77,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 @Composable
 fun NotesScreen(
@@ -87,6 +88,7 @@ fun NotesScreen(
     sttSessionFactory: SttSessionFactory? = null,
     dictateEngine: DictationEngine? = null,
     apiKeyProvider: (suspend () -> String)? = null,
+    onTranslateText: (suspend (text: String, targetLanguageCode: String) -> String?)? = null,
     onSaveNote: (id: String?, title: String, body: String, remindAt: Long?, repeat: ReminderRepeat, onSaved: () -> Unit) -> Unit,
     onDeleteNote: (String) -> Unit,
     onClearFormError: () -> Unit,
@@ -215,6 +217,7 @@ fun NotesScreen(
             sttSessionFactory = sttSessionFactory,
             dictateEngine = dictateEngine,
             apiKeyProvider = apiKeyProvider,
+            onTranslateText = onTranslateText,
             onDismiss = {
                 showEditor = false
                 onClearFormError()
@@ -360,6 +363,7 @@ private fun NoteEditorDialog(
     sttSessionFactory: SttSessionFactory?,
     dictateEngine: DictationEngine?,
     apiKeyProvider: (suspend () -> String)?,
+    onTranslateText: (suspend (text: String, targetLanguageCode: String) -> String?)?,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)?,
     onSave: (title: String, body: String, remindAt: Long?, repeat: ReminderRepeat) -> Unit,
@@ -373,6 +377,9 @@ private fun NoteEditorDialog(
     var repeat by remember(initial?.id) { mutableStateOf(initial?.repeatEnum() ?: ReminderRepeat.NONE) }
     var isDictating by remember { mutableStateOf(false) }
     var dictationError by remember { mutableStateOf<String?>(null) }
+    var showTranslateMenu by remember { mutableStateOf(false) }
+    var isTranslating by remember { mutableStateOf(false) }
+    val noteScope = androidx.compose.runtime.rememberCoroutineScope()
 
     val dictation = remember(context, sttSessionFactory, dictateEngine, apiKeyProvider) {
         OneShotDictation(
@@ -517,6 +524,52 @@ private fun NoteEditorDialog(
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
                     )
+                }
+
+                if (onTranslateText != null && body.isNotBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        androidx.compose.foundation.layout.Box {
+                            TextButton(
+                                enabled = !isTranslating,
+                                onClick = { showTranslateMenu = true },
+                            ) {
+                                Text(
+                                    if (isTranslating) "Translating…"
+                                    else stringResource(R.string.notes_translate_action),
+                                )
+                            }
+                            androidx.compose.material3.DropdownMenu(
+                                expanded = showTranslateMenu,
+                                onDismissRequest = { showTranslateMenu = false },
+                            ) {
+                                com.dristi.app.domain.translate.TranslateLanguageCatalog.ALL_LANGUAGES
+                                    .take(11)
+                                    .forEach { lang ->
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text(lang.displayName) },
+                                            onClick = {
+                                                showTranslateMenu = false
+                                                isTranslating = true
+                                                noteScope.launch {
+                                                    val translated = runCatching {
+                                                        onTranslateText(body, lang.code)
+                                                    }.getOrNull()
+                                                    if (!translated.isNullOrBlank()) {
+                                                        body = "$body\n\n[${lang.code}]\n$translated"
+                                                    } else {
+                                                        dictationError = "Translation failed — check API key or network."
+                                                    }
+                                                    isTranslating = false
+                                                }
+                                            },
+                                        )
+                                    }
+                            }
+                        }
+                    }
                 }
 
                 Text(

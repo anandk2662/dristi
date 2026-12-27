@@ -84,6 +84,7 @@ private enum class DocDetailTab(val label: String) {
     EXTRACT("Extract"),
     CLASSIFY("Classify"),
     SPLIT("Split"),
+    TRANSLATE("Translate"),
 }
 
 @Composable
@@ -96,6 +97,7 @@ fun DocumentsScreen(
     onExtractFields: (id: String, schemaJson: String, format: DocumentExtractFormat, onDone: () -> Unit) -> Unit,
     onClassifyDocument: (id: String, categoriesCsv: String) -> Unit = { _, _ -> },
     onSplitDocument: (id: String, categoriesCsv: String) -> Unit = { _, _ -> },
+    onTranslateDocument: (id: String, targetLanguageCode: String) -> Unit = { _, _ -> },
     parseExtractedFields: (String) -> List<ExtractedFieldSummary> = { emptyList() },
     parseClassifyResult: (String) -> ClassifyResultSummary? = { null },
     parseSplitResult: (String) -> List<SplitSegmentSummary> = { emptyList() },
@@ -270,6 +272,7 @@ fun DocumentsScreen(
             isExtracting = uiState.isExtracting,
             isClassifying = uiState.isClassifying,
             isSplitting = uiState.isSplitting,
+            isTranslating = uiState.isTranslating,
             parseExtractedFields = parseExtractedFields,
             parseClassifyResult = parseClassifyResult,
             parseSplitResult = parseSplitResult,
@@ -281,6 +284,9 @@ fun DocumentsScreen(
             },
             onSplitDocument = { categories ->
                 onSplitDocument(doc.id, categories)
+            },
+            onTranslateDocument = { targetLang ->
+                onTranslateDocument(doc.id, targetLang)
             },
             onCopyText = { label, text ->
                 copyToClipboard(context, label, text)
@@ -450,12 +456,14 @@ private fun DocumentDetailDialog(
     isExtracting: Boolean,
     isClassifying: Boolean,
     isSplitting: Boolean,
+    isTranslating: Boolean,
     parseExtractedFields: (String) -> List<ExtractedFieldSummary>,
     parseClassifyResult: (String) -> ClassifyResultSummary?,
     parseSplitResult: (String) -> List<SplitSegmentSummary>,
     onExtractFields: (schemaJson: String, format: DocumentExtractFormat) -> Unit,
     onClassifyDocument: (categoriesCsv: String) -> Unit,
     onSplitDocument: (categoriesCsv: String) -> Unit,
+    onTranslateDocument: (targetLanguageCode: String) -> Unit,
     onCopyText: (label: String, text: String) -> Unit,
     onShareText: (String) -> Unit,
     onAskInChat: () -> Unit,
@@ -764,6 +772,74 @@ private fun DocumentDetailDialog(
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 )
                                             }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    DocDetailTab.TRANSLATE -> {
+                        var targetLang by remember(doc.id) { mutableStateOf(doc.translatedLanguage ?: "hi-IN") }
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            com.dristi.app.domain.translate.TranslateLanguageCatalog.ALL_LANGUAGES
+                                .take(11)
+                                .forEach { option ->
+                                    FilterChip(
+                                        selected = targetLang == option.code,
+                                        onClick = { targetLang = option.code },
+                                        label = { Text(option.displayName.substringBefore(" (")) },
+                                    )
+                                }
+                        }
+                        Button(
+                            enabled = !isTranslating,
+                            onClick = { onTranslateDocument(targetLang) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (isTranslating) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Text(
+                                if (isTranslating) "Translating…"
+                                else "Translate → ${com.dristi.app.domain.translate.TranslateLanguageCatalog.displayNameFor(targetLang).substringBefore(" (")}",
+                            )
+                        }
+                        doc.translatedMarkdown?.takeIf { it.isNotBlank() }?.let { translated ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = "Translated (${doc.translatedLanguage ?: targetLang})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Text(
+                                        text = translated,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        TextButton(
+                                            onClick = { onCopyText("${doc.title} (${doc.translatedLanguage})", translated) },
+                                        ) {
+                                            Text("Copy")
+                                        }
+                                        TextButton(onClick = { onShareText(translated) }) {
+                                            Text("Share")
                                         }
                                     }
                                 }
