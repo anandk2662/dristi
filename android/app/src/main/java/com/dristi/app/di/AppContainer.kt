@@ -342,6 +342,10 @@ class AppContainer(context: Context) {
         SarvamVisionClient(okHttpClient = voiceOkHttpClient)
     }
 
+    val screenCaptureManager: com.dristi.app.platform.vision.ScreenCaptureManager by lazy {
+        com.dristi.app.platform.vision.ScreenCaptureManager(appContext)
+    }
+
     val sttClient: SarvamSttClient by lazy {
         SarvamSttClient(okHttpClient = voiceOkHttpClient)
     }

@@ -26,6 +26,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import java.util.Calendar
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -181,7 +182,7 @@ class AlarmTool(
             putExtra(AlarmClock.EXTRA_SKIP_UI, skipUi)
         }
 
-        val formattedTime = String.format("%02d:%02d", hour, minute)
+        val formattedTime = String.format(Locale.ROOT, "%02d:%02d", hour, minute)
         val suffix = if (label.isNotEmpty()) " ($label)" else ""
         return when (
             ClockIntentHelper.launch(

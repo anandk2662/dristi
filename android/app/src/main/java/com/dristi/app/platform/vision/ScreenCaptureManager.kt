@@ -14,22 +14,29 @@ import android.os.HandlerThread
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import com.dristi.app.core.log.Log
-import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Manages an Android MediaProjection session for on-demand screen snapshots.
- * Never uploads continuous frames — holds only the latest frame in memory until requested.
+ * App-scoped manager for an Android MediaProjection session used for on-demand screen snapshots.
+ * Survives navigating back from Lively or backgrounding the app until explicitly stopped
+ * (via the Lively Screen toggle, notification Stop action, or system revocation).
  */
 class ScreenCaptureManager(
     private val context: Context,
-    private val onStopped: () -> Unit = {},
 ) {
-    private val latestFrame = AtomicReference<Bitmap?>(null)
+    private val frameLock = Any()
+    private var latestFrame: Bitmap? = null
     private var handlerThread: HandlerThread? = null
     private var handler: Handler? = null
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
+
+    private val _isActiveFlow = MutableStateFlow(false)
+    val isActiveFlow: StateFlow<Boolean> = _isActiveFlow.asStateFlow()
+
     @Volatile
     var isActive: Boolean = false
         private set
@@ -65,7 +72,6 @@ class ScreenCaptureManager(
                         Log.i(TAG, "MediaProjection stopped by system/user")
                         releaseResources()
                         VisionProjectionService.stop(context)
-                        onStopped()
                     }
                 },
                 bgHandler,
@@ -74,13 +80,18 @@ class ScreenCaptureManager(
             val reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
             reader.setOnImageAvailableListener(
                 { imgReader ->
-                    val img = runCatching { imgReader.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
+                    if (!isActive) return@setOnImageAvailableListener
+                    val img = runCatching { imgReader.acquireLatestImage() }.getOrNull()
+                        ?: return@setOnImageAvailableListener
                     try {
                         val plane = img.planes.firstOrNull() ?: return@setOnImageAvailableListener
                         val buffer = plane.buffer
                         val pixelStride = plane.pixelStride
                         val rowStride = plane.rowStride
-                        val rowPadding = rowStride - pixelStride * img.width
+                        if (pixelStride <= 0 || img.width <= 0 || img.height <= 0) {
+                            return@setOnImageAvailableListener
+                        }
+                        val rowPadding = (rowStride - pixelStride * img.width).coerceAtLeast(0)
                         val paddedBitmap = Bitmap.createBitmap(
                             img.width + rowPadding / pixelStride,
                             img.height,
@@ -94,14 +105,20 @@ class ScreenCaptureManager(
                         } else {
                             paddedBitmap
                         }
-                        val prev = latestFrame.getAndSet(cropped)
+                        val prev = synchronized(frameLock) {
+                            val old = latestFrame
+                            latestFrame = cropped
+                            old
+                        }
                         if (prev != null && !prev.isRecycled) {
                             prev.recycle()
                         }
                     } catch (e: Exception) {
-                        Log.w(TAG, "Failed to read screen frame: ${e.message}")
+                        if (isActive) {
+                            Log.w(TAG, "Failed to read screen frame: ${e.message}")
+                        }
                     } finally {
-                        img.close()
+                        runCatching { img.close() }
                     }
                 },
                 bgHandler,
@@ -121,6 +138,7 @@ class ScreenCaptureManager(
             imageReader = reader
             virtualDisplay = display
             isActive = true
+            _isActiveFlow.value = true
             true
         } catch (e: Exception) {
             Log.w(TAG, "Failed to start MediaProjection: ${e.message}")
@@ -131,12 +149,13 @@ class ScreenCaptureManager(
     }
 
     /**
-     * Returns a copy of the latest screen frame so callers can encode/recycle independently.
+     * Returns a copy of the latest screen frame so callers can encode/recycle independently
+     * without racing against frame replacement on the capture thread.
      */
-    fun captureSnapshot(): Bitmap? {
-        val current = latestFrame.get() ?: return null
+    fun captureSnapshot(): Bitmap? = synchronized(frameLock) {
+        val current = latestFrame ?: return null
         if (current.isRecycled) return null
-        return runCatching {
+        runCatching {
             current.copy(Bitmap.Config.ARGB_8888, false)
         }.getOrNull()
     }
@@ -144,11 +163,11 @@ class ScreenCaptureManager(
     fun stop(stopService: Boolean = true) {
         val mp = projection
         projection = null
+        releaseResources()
         try {
             mp?.stop()
         } catch (_: Exception) {
         }
-        releaseResources()
         if (stopService) {
             VisionProjectionService.stop(context)
         }
@@ -156,12 +175,14 @@ class ScreenCaptureManager(
 
     private fun releaseResources() {
         isActive = false
+        _isActiveFlow.value = false
         try {
             virtualDisplay?.release()
         } catch (_: Exception) {
         }
         virtualDisplay = null
         try {
+            imageReader?.setOnImageAvailableListener(null, null)
             imageReader?.close()
         } catch (_: Exception) {
         }
@@ -172,7 +193,11 @@ class ScreenCaptureManager(
         }
         handlerThread = null
         handler = null
-        val old = latestFrame.getAndSet(null)
+        val old = synchronized(frameLock) {
+            val prev = latestFrame
+            latestFrame = null
+            prev
+        }
         if (old != null && !old.isRecycled) {
             old.recycle()
         }

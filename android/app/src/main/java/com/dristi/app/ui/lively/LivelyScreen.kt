@@ -255,7 +255,10 @@ fun LivelyScreen(
             ) {
                 IconButton(
                     onClick = {
-                        if (isActive) onStopSession()
+                        // Keep voice + screen share alive when navigating back during Screen Share.
+                        if (isActive && uiState.mediaMode != LivelyMediaMode.SCREEN) {
+                            onStopSession()
+                        }
                         onBackClick()
                     },
                     modifier = Modifier.size(48.dp),

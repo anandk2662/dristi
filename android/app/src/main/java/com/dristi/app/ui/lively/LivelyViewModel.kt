@@ -112,40 +112,51 @@ class LivelyViewModel(
     private val voiceSessionManager: VoiceSessionManager,
     private val localPreviewPlayer: LocalVoicePreviewPlayer? = null,
     private val visionClient: SarvamVisionClient? = null,
+    private val screenCaptureManager: ScreenCaptureManager = ScreenCaptureManager(appContext),
     initialConversationId: String? = null,
-    initialStartWithCamera: Boolean = false,
 ) : ViewModel() {
 
     private val conversationIdFlow = MutableStateFlow(initialConversationId?.takeIf { it.isNotBlank() })
+    private val initialScreenActive = screenCaptureManager.isActive
     private val _uiState = MutableStateFlow(
         LivelyUiState(
             conversationId = conversationIdFlow.value,
-            videoEnabled = initialStartWithCamera,
-            mediaMode = if (initialStartWithCamera) LivelyMediaMode.CAMERA else LivelyMediaMode.VOICE,
+            videoEnabled = false,
+            mediaMode = if (initialScreenActive) LivelyMediaMode.SCREEN else LivelyMediaMode.VOICE,
         ),
     )
     val uiState: StateFlow<LivelyUiState> = _uiState.asStateFlow()
 
     private var wasSessionActive = false
-
-    private val screenCaptureManager = ScreenCaptureManager(
-        context = appContext,
-        onStopped = {
-            _uiState.update { state ->
-                if (state.mediaMode == LivelyMediaMode.SCREEN) {
-                    state.copy(mediaMode = LivelyMediaMode.VOICE, videoEnabled = false)
-                } else {
-                    state
-                }
-            }
-        },
-    )
-
     private var cameraSnapshotProvider: (() -> Bitmap?)? = null
     private var selectedPhotoFrame: EncodedVisionFrame? = null
-    private var explicitModeOverride: Boolean = initialStartWithCamera
+    private var explicitModeOverride: Boolean = initialScreenActive
 
     init {
+        if (initialScreenActive) {
+            viewModelScope.launch {
+                val snap = withContext(Dispatchers.IO) { screenCaptureManager.captureSnapshot() }
+                if (snap != null) {
+                    _uiState.update { it.copy(latestScreenPreview = snap) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            screenCaptureManager.isActiveFlow.collectLatest { active ->
+                _uiState.update { state ->
+                    when {
+                        !active && state.mediaMode == LivelyMediaMode.SCREEN ->
+                            state.copy(
+                                mediaMode = LivelyMediaMode.VOICE,
+                                videoEnabled = false,
+                                latestScreenPreview = null,
+                            )
+                        active && state.mediaMode == LivelyMediaMode.SCREEN -> state
+                        else -> state
+                    }
+                }
+            }
+        }
         viewModelScope.launch {
             settingsRepository.hasApiKey.collectLatest { hasKey ->
                 _uiState.update { it.copy(hasApiKey = hasKey) }
@@ -690,11 +701,13 @@ class LivelyViewModel(
     }
 
     override fun onCleared() {
-        screenCaptureManager.stop()
         localPreviewPlayer?.stop()
-        voiceSessionManager.stop()
-        LivelyVoiceService.stop(appContext)
-        super.onCleared()
+        // Keep Screen Share (and live voice paired with it) running across back navigation
+        // until the user explicitly turns off Screen Share or taps Stop in the notification.
+        if (!screenCaptureManager.isActive) {
+            voiceSessionManager.stop()
+            LivelyVoiceService.stop(appContext)
+        }
     }
 
     class Factory(
@@ -704,8 +717,8 @@ class LivelyViewModel(
         private val voiceSessionManager: VoiceSessionManager,
         private val localPreviewPlayer: LocalVoicePreviewPlayer? = null,
         private val visionClient: SarvamVisionClient? = null,
+        private val screenCaptureManager: ScreenCaptureManager? = null,
         private val initialConversationId: String? = null,
-        private val initialStartWithCamera: Boolean = false,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -716,8 +729,8 @@ class LivelyViewModel(
                 voiceSessionManager = voiceSessionManager,
                 localPreviewPlayer = localPreviewPlayer,
                 visionClient = visionClient,
+                screenCaptureManager = screenCaptureManager ?: ScreenCaptureManager(context.applicationContext),
                 initialConversationId = initialConversationId,
-                initialStartWithCamera = initialStartWithCamera,
             ) as T
     }
 }
