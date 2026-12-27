@@ -184,29 +184,33 @@ fun LivelyScreen(
     }
 
     val handleSelectCamera: () -> Unit = {
-        val granted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.CAMERA,
-        ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            onSelectMediaMode(LivelyMediaMode.CAMERA)
+        if (uiState.mediaMode == LivelyMediaMode.CAMERA) {
+            onSelectMediaMode(LivelyMediaMode.VOICE)
         } else {
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.CAMERA,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                onSelectMediaMode(LivelyMediaMode.CAMERA)
+            } else {
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            }
         }
     }
 
     val handleToggleVideo: () -> Unit = {
-        if (uiState.mediaMode == LivelyMediaMode.CAMERA) {
-            onSelectMediaMode(LivelyMediaMode.VOICE)
-        } else {
-            handleSelectCamera()
-        }
+        handleSelectCamera()
     }
 
     val handleStartScreen: () -> Unit = {
-        val mgr = context.getSystemService(MediaProjectionManager::class.java)
-        if (mgr != null) {
-            screenCaptureLauncher.launch(mgr.createScreenCaptureIntent())
+        if (uiState.mediaMode == LivelyMediaMode.SCREEN) {
+            onSelectMediaMode(LivelyMediaMode.VOICE)
+        } else {
+            val mgr = context.getSystemService(MediaProjectionManager::class.java)
+            if (mgr != null) {
+                screenCaptureLauncher.launch(mgr.createScreenCaptureIntent())
+            }
         }
     }
 
@@ -409,17 +413,12 @@ fun LivelyScreen(
                 )
             }
 
-            // Unified Media Mode Strip: Voice | Camera | Screen | Photo
+            // Voice is always active as the base layer in Lively.
+            // These pills toggle an optional visual context on top of Voice (tap active Camera/Screen to return to voice-only).
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                LivelyModePill(
-                    label = "Voice",
-                    selected = uiState.mediaMode == LivelyMediaMode.VOICE,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onSelectMediaMode(LivelyMediaMode.VOICE) },
-                )
                 LivelyModePill(
                     label = "Camera",
                     selected = uiState.mediaMode == LivelyMediaMode.CAMERA,
@@ -572,6 +571,49 @@ fun LivelyScreen(
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier.fillMaxSize(),
                             )
+                            Surface(
+                                shape = RoundedCornerShape(DristiRadii.Pill),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(12.dp),
+                            ) {
+                                Text(
+                                    text = "Photo + Voice",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(DristiRadii.Pill),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(12.dp)
+                                    .clip(RoundedCornerShape(DristiRadii.Pill))
+                                    .clickable(role = Role.Button) {
+                                        onSelectMediaMode(LivelyMediaMode.VOICE)
+                                    },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = "Remove photo",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = "Remove",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
                         } else {
                             LivelyVoiceOrb(
                                 voiceState = uiState.voice.state,

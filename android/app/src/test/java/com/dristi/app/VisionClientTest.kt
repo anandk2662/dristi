@@ -67,4 +67,40 @@ class VisionClientTest {
         val sample = """{"choices":[{"message":{"role":"assistant","content":"A laptop showing Kotlin code."}}]}"""
         assertEquals("A laptop showing Kotlin code.", client.parseAnswer(sample))
     }
+
+    @Test
+    fun buildRequestJson_setsLowReasoningEffortAndHigherBudgetForGlm5Flash() {
+        val raw = client.buildRequestJson(
+            imageDataUrl = "data:image/jpeg;base64,AAAA",
+            prompt = "Read this code",
+            model = VisionModel.GLM5_FLASH.modelId,
+        )
+        val root = json.parseToJsonElement(raw).jsonObject
+        assertEquals("glm5.3-flash", root["model"]?.jsonPrimitive?.content)
+        assertEquals("low", root["reasoning_effort"]?.jsonPrimitive?.content)
+        assertEquals("1024", root["max_tokens"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun parseAnswer_handlesNullAndArrayContentSafely() {
+        val nullContent = """{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":null}}]}"""
+        assertNull(client.parseAnswer(nullContent))
+
+        val arrayContent = """{"choices":[{"message":{"role":"assistant","content":[{"type":"text","text":"First line"},{"type":"text","text":"Second line"}]}}]}"""
+        assertEquals("First line\nSecond line", client.parseAnswer(arrayContent))
+    }
+
+    @Test
+    fun frameEncoder_scalingHelpersRespectAspectAndBounds() {
+        val (w1, h1) = com.dristi.app.platform.vision.VisionFrameEncoder.computeScaledDimensions(1440, 1920, 1024)
+        assertEquals(768, w1)
+        assertEquals(1024, h1)
+
+        val (w2, h2) = com.dristi.app.platform.vision.VisionFrameEncoder.computeScaledDimensions(200, 150, 240)
+        assertEquals(200, w2)
+        assertEquals(150, h2)
+
+        assertEquals(1, com.dristi.app.platform.vision.VisionFrameEncoder.computeInSampleSize(1440, 1920, 1024))
+        assertEquals(2, com.dristi.app.platform.vision.VisionFrameEncoder.computeInSampleSize(4096, 3072, 1024))
+    }
 }
