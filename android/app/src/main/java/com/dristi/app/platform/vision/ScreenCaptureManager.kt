@@ -35,7 +35,9 @@ class ScreenCaptureManager(
         private set
 
     fun start(resultCode: Int, data: Intent): Boolean {
-        stop()
+        // Release any previous projection without stopping VisionProjectionService,
+        // which must remain in foreground state before getMediaProjection() is called.
+        stop(stopService = false)
         val mgr = context.getSystemService(MediaProjectionManager::class.java) ?: return false
         val metrics = DisplayMetrics()
         val wm = context.getSystemService(WindowManager::class.java)
@@ -62,6 +64,7 @@ class ScreenCaptureManager(
                     override fun onStop() {
                         Log.i(TAG, "MediaProjection stopped by system/user")
                         releaseResources()
+                        VisionProjectionService.stop(context)
                         onStopped()
                     }
                 },
@@ -138,21 +141,35 @@ class ScreenCaptureManager(
         }.getOrNull()
     }
 
-    fun stop() {
+    fun stop(stopService: Boolean = true) {
         val mp = projection
         projection = null
-        runCatching { mp?.stop() }
+        try {
+            mp?.stop()
+        } catch (_: Exception) {
+        }
         releaseResources()
-        VisionProjectionService.stop(context)
+        if (stopService) {
+            VisionProjectionService.stop(context)
+        }
     }
 
     private fun releaseResources() {
         isActive = false
-        runCatching { virtualDisplay?.release() }
+        try {
+            virtualDisplay?.release()
+        } catch (_: Exception) {
+        }
         virtualDisplay = null
-        runCatching { imageReader?.close() }
+        try {
+            imageReader?.close()
+        } catch (_: Exception) {
+        }
         imageReader = null
-        runCatching { handlerThread?.quitSafely() }
+        try {
+            handlerThread?.quitSafely()
+        } catch (_: Exception) {
+        }
         handlerThread = null
         handler = null
         val old = latestFrame.getAndSet(null)

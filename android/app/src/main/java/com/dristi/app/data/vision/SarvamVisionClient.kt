@@ -163,7 +163,7 @@ class SarvamVisionClient(
         try {
             okHttpClient.newCall(request).execute().use { response ->
                 val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
-                val rawBody = response.body?.string().orEmpty()
+                val rawBody = response.body.string()
                 val reqId = response.header("x-request-id") ?: response.header("request-id")
 
                 if (!response.isSuccessful) {

@@ -208,14 +208,17 @@ class DocumentRepository(
     suspend fun deleteDocument(id: String) {
         val existing = dao.getById(id)
         if (existing?.localPath != null) {
-            runCatching { File(existing.localPath).delete() }
+            try {
+                File(existing.localPath).delete()
+            } catch (_: Exception) {
+            }
         }
         dao.deleteById(id)
     }
 
     private fun existingFileOrError(entity: DocumentEntity): File? {
         val path = entity.localPath ?: return null
-        return File(path).takeIf { it.exists() }
+        return File(path).takeIf { it.exists() && it.length() > 0L }
     }
 
     private suspend fun runParsePipeline(entity: DocumentEntity): DocumentEntity {

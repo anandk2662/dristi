@@ -12,9 +12,11 @@ import com.dristi.app.domain.scheduler.OfflineToolAllowlist
 import com.dristi.app.domain.scheduler.ScheduleCalculator
 import com.dristi.app.domain.scheduler.ScheduleSpec
 import android.Manifest
+import android.app.AlarmManager
 import android.content.Context
 import android.content.Intent
 import android.provider.AlarmClock
+import com.dristi.app.platform.tools.ClockIntentHelper
 import com.dristi.app.data.notes.NoteRepository
 import com.dristi.app.data.scheduler.DeviceItemEntity
 import com.dristi.app.data.scheduler.DeviceItemKind
@@ -54,6 +56,7 @@ data class ScheduledTasksUiState(
     val hasCalendarPermission: Boolean = false,
     val upcomingEvents: List<CalendarEventItem> = emptyList(),
     val deviceItems: List<DeviceItemEntity> = emptyList(),
+    val nextSystemAlarmMs: Long? = null,
     val formError: String? = null,
 )
 
@@ -67,6 +70,7 @@ class ScheduledTasksViewModel(
     private val permissionChecker: PermissionChecker? = null,
     private val noteRepository: NoteRepository? = null,
     private val reminderScheduler: ReminderScheduler? = null,
+    private val appContext: Context? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ScheduledTasksUiState())
@@ -87,7 +91,12 @@ class ScheduledTasksViewModel(
         }
         viewModelScope.launch {
             taskRepository.observeActiveDeviceItems().collectLatest { list ->
-                _uiState.update { it.copy(deviceItems = list) }
+                // Alarms and timers are owned strictly by Android's system Clock app, not Dristi's DB.
+                val nonClockItems = list.filter { item ->
+                    val kind = item.kindEnum()
+                    kind != DeviceItemKind.ALARM && kind != DeviceItemKind.TIMER
+                }
+                _uiState.update { it.copy(deviceItems = nonClockItems) }
             }
         }
         viewModelScope.launch {
@@ -116,6 +125,8 @@ class ScheduledTasksViewModel(
     }
 
     fun refreshUpcomingEvents() {
+        val nextAlarmMs = appContext?.getSystemService(AlarmManager::class.java)?.nextAlarmClock?.triggerTime
+        _uiState.update { it.copy(nextSystemAlarmMs = nextAlarmMs) }
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 taskRepository.expirePastDeviceItems()
@@ -135,6 +146,24 @@ class ScheduledTasksViewModel(
             }
             _uiState.update { it.copy(hasCalendarPermission = true, upcomingEvents = events) }
         }
+    }
+
+    fun openSystemAlarms(context: Context) {
+        ClockIntentHelper.launch(
+            context = context,
+            intent = Intent(AlarmClock.ACTION_SHOW_ALARMS),
+            notificationTitle = "Open system Alarms",
+            notificationBody = "Tap to view, toggle, or delete alarms in Clock.",
+        )
+    }
+
+    fun openSystemTimers(context: Context) {
+        ClockIntentHelper.launch(
+            context = context,
+            intent = Intent(AlarmClock.ACTION_SHOW_TIMERS),
+            notificationTitle = "Open system Timers",
+            notificationBody = "Tap to manage timers in Clock.",
+        )
     }
 
     fun dismissOrDeleteDeviceItem(context: Context, item: DeviceItemEntity) {
@@ -375,6 +404,7 @@ class ScheduledTasksViewModel(
         private val permissionChecker: PermissionChecker? = null,
         private val noteRepository: NoteRepository? = null,
         private val reminderScheduler: ReminderScheduler? = null,
+        private val appContext: Context? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -387,6 +417,7 @@ class ScheduledTasksViewModel(
                 permissionChecker = permissionChecker,
                 noteRepository = noteRepository,
                 reminderScheduler = reminderScheduler,
+                appContext = appContext?.applicationContext,
             ) as T
     }
 }

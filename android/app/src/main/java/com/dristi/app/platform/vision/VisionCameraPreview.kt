@@ -19,11 +19,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.dristi.app.core.log.Log
 
 /**
  * Lightweight Camera2 preview supporting front/back switching and on-demand frame capture
- * via [TextureView.getBitmap]. Never streams frames over the network.
+ * via [TextureView.getBitmap]. Properly releases the camera on pause/stop (screen off or
+ * app background) and reopens it on resume. Never streams frames over the network.
  */
 @Composable
 fun VisionCameraPreview(
@@ -33,12 +37,23 @@ fun VisionCameraPreview(
     onUnavailable: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val controller = remember(context, lensFacing) {
         VisionCameraController(context.applicationContext, lensFacing, onUnavailable)
     }
 
-    DisposableEffect(controller) {
+    DisposableEffect(controller, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> controller.resume()
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP -> controller.pause()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             onSnapshotProviderReady { null }
             controller.release()
         }
@@ -71,17 +86,30 @@ private class VisionCameraController(
     private var cameraDevice: CameraDevice? = null
     private var captureSession: CameraCaptureSession? = null
     private var previewSurface: Surface? = null
+    private var activeSurfaceTexture: SurfaceTexture? = null
+    private var activeWidth: Int = 0
+    private var activeHeight: Int = 0
+    private var isPaused = false
     private var isOpening = false
     private var released = false
 
     val surfaceTextureListener = object : TextureView.SurfaceTextureListener {
         override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+            activeSurfaceTexture = surface
+            activeWidth = width
+            activeHeight = height
             openIfNeeded(surface, width, height)
         }
 
-        override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) = Unit
+        override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+            activeWidth = width
+            activeHeight = height
+        }
 
         override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+            if (activeSurfaceTexture === surface) {
+                activeSurfaceTexture = null
+            }
             closeCamera()
             return true
         }
@@ -89,9 +117,25 @@ private class VisionCameraController(
         override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
     }
 
+    fun pause() {
+        isPaused = true
+        closeCamera()
+    }
+
+    fun resume() {
+        isPaused = false
+        val texture = activeSurfaceTexture ?: return
+        if (!released && activeWidth > 0 && activeHeight > 0) {
+            openIfNeeded(texture, activeWidth, activeHeight)
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun openIfNeeded(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
-        if (released || cameraDevice != null || isOpening) return
+        activeSurfaceTexture = surfaceTexture
+        activeWidth = width
+        activeHeight = height
+        if (released || isPaused || cameraDevice != null || isOpening) return
         val manager = context.getSystemService(CameraManager::class.java) ?: run {
             onUnavailable()
             return
@@ -104,7 +148,7 @@ private class VisionCameraController(
         isOpening = true
         ensureBackgroundThread()
 
-        runCatching {
+        try {
             val previewSize = choosePreviewSize(manager, cameraId, width, height)
             if (previewSize != null) {
                 surfaceTexture.setDefaultBufferSize(previewSize.width, previewSize.height)
@@ -117,7 +161,7 @@ private class VisionCameraController(
                 object : CameraDevice.StateCallback() {
                     override fun onOpened(device: CameraDevice) {
                         isOpening = false
-                        if (released) {
+                        if (released || isPaused) {
                             device.close()
                             return
                         }
@@ -141,7 +185,7 @@ private class VisionCameraController(
                 },
                 backgroundHandler,
             )
-        }.onFailure { e ->
+        } catch (e: Exception) {
             isOpening = false
             Log.w(TAG, "Failed to open camera: ${e.message}")
             onUnavailable()
@@ -149,7 +193,7 @@ private class VisionCameraController(
     }
 
     private fun createPreviewSession(device: CameraDevice, surface: Surface) {
-        runCatching {
+        try {
             val requestBuilder = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                 addTarget(surface)
                 set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
@@ -159,14 +203,14 @@ private class VisionCameraController(
                 listOf(surface),
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(session: CameraCaptureSession) {
-                        if (released || cameraDevice !== device) {
+                        if (released || isPaused || cameraDevice !== device) {
                             session.close()
                             return
                         }
                         captureSession = session
-                        runCatching {
+                        try {
                             session.setRepeatingRequest(requestBuilder.build(), null, backgroundHandler)
-                        }.onFailure { e ->
+                        } catch (e: Exception) {
                             Log.w(TAG, "Repeating request failed: ${e.message}")
                         }
                     }
@@ -178,7 +222,7 @@ private class VisionCameraController(
                 },
                 backgroundHandler,
             )
-        }.onFailure { e ->
+        } catch (e: Exception) {
             Log.w(TAG, "Failed to create capture session: ${e.message}")
             onUnavailable()
         }
@@ -216,16 +260,26 @@ private class VisionCameraController(
 
     private fun closeCamera() {
         isOpening = false
-        runCatching { captureSession?.close() }
+        try {
+            captureSession?.close()
+        } catch (_: Exception) {
+        }
         captureSession = null
-        runCatching { cameraDevice?.close() }
+        try {
+            cameraDevice?.close()
+        } catch (_: Exception) {
+        }
         cameraDevice = null
-        runCatching { previewSurface?.release() }
+        try {
+            previewSurface?.release()
+        } catch (_: Exception) {
+        }
         previewSurface = null
     }
 
     fun release() {
         released = true
+        activeSurfaceTexture = null
         closeCamera()
         handlerThread?.quitSafely()
         handlerThread = null

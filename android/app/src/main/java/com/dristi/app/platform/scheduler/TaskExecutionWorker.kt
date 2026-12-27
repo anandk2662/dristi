@@ -123,15 +123,21 @@ class TaskExecutionWorker(
                 error = errMsg,
                 reasoning = replyReasoning,
                 toolTraceJson = traceJson,
+                isManualRun = manualRun,
             )
             if (updated != null && updated.enabled && !manualRun) {
                 container.taskScheduler.scheduleAiTask(updated)
             }
+            postTaskNotification(task.id, TaskType.AI, task.title, "Failed: $errMsg")
             return Result.failure()
         }
 
         val err = failureError
         if (err != null) {
+            if (err is AppError.NetworkUnavailable && runAttemptCount < MAX_RETRIES) {
+                // Do not call markScheduledTaskFinished before retrying, or ONCE tasks would be disabled.
+                return Result.retry()
+            }
             val errMsg = err.toUserMessage(applicationContext)
             val updated = container.taskRepository.markScheduledTaskFinished(
                 id = taskId,
@@ -140,10 +146,8 @@ class TaskExecutionWorker(
                 error = errMsg,
                 reasoning = replyReasoning,
                 toolTraceJson = traceJson,
+                isManualRun = manualRun,
             )
-            if (err is AppError.NetworkUnavailable && runAttemptCount < MAX_RETRIES) {
-                return Result.retry()
-            }
             if (updated != null && updated.enabled && !manualRun) {
                 container.taskScheduler.scheduleAiTask(updated)
             }
@@ -159,6 +163,7 @@ class TaskExecutionWorker(
             result = finalOutput,
             reasoning = replyReasoning,
             toolTraceJson = traceJson,
+            isManualRun = manualRun,
         )
         if (updated != null && updated.enabled && !manualRun) {
             container.taskScheduler.scheduleAiTask(updated)
@@ -184,10 +189,12 @@ class TaskExecutionWorker(
                 runId = runId,
                 success = false,
                 error = errMsg,
+                isManualRun = manualRun,
             )
             if (updated != null && updated.enabled && !manualRun) {
                 container.taskScheduler.scheduleOfflineTask(updated)
             }
+            postTaskNotification(task.id, TaskType.OFFLINE, task.title, "Failed: $errMsg")
             return Result.failure()
         }
 
@@ -211,6 +218,7 @@ class TaskExecutionWorker(
                     runId = runId,
                     success = true,
                     result = result.text,
+                    isManualRun = manualRun,
                 )
                 if (updated != null && updated.enabled && !manualRun) {
                     container.taskScheduler.scheduleOfflineTask(updated)
@@ -225,6 +233,7 @@ class TaskExecutionWorker(
                     runId = runId,
                     success = false,
                     error = errMsg,
+                    isManualRun = manualRun,
                 )
                 if (updated != null && updated.enabled && !manualRun) {
                     container.taskScheduler.scheduleOfflineTask(updated)

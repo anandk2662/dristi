@@ -45,7 +45,7 @@ class ReadSmsTool(
             return ToolResult.Failure(AppError.PermissionDenied(permission))
         }
 
-        val limit = (args["limit"] as? JsonPrimitive)?.intOrNull ?: 10
+        val limit = ((args["limit"] as? JsonPrimitive)?.intOrNull ?: 10).coerceIn(1, 50)
         val projection = arrayOf(
             Telephony.Sms.ADDRESS,
             Telephony.Sms.BODY,
@@ -54,22 +54,28 @@ class ReadSmsTool(
         val dateFormat = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
         val messages = mutableListOf<String>()
 
-        context.contentResolver.query(
-            Telephony.Sms.Inbox.CONTENT_URI,
-            projection,
-            null,
-            null,
-            "${Telephony.Sms.DATE} DESC",
-        )?.use { cursor ->
-            val addrIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
-            val bodyIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.BODY)
-            val dateIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.DATE)
-            while (cursor.moveToNext() && messages.size < limit) {
-                val address = cursor.getString(addrIdx).orEmpty()
-                val body = cursor.getString(bodyIdx).orEmpty()
-                val date = dateFormat.format(Date(cursor.getLong(dateIdx)))
-                messages.add("[$date] $address: $body")
+        try {
+            context.contentResolver.query(
+                Telephony.Sms.Inbox.CONTENT_URI,
+                projection,
+                null,
+                null,
+                "${Telephony.Sms.DATE} DESC",
+            )?.use { cursor ->
+                val addrIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
+                val bodyIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.BODY)
+                val dateIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.DATE)
+                while (cursor.moveToNext() && messages.size < limit) {
+                    val address = cursor.getString(addrIdx).orEmpty()
+                    val body = cursor.getString(bodyIdx).orEmpty()
+                    val date = dateFormat.format(Date(cursor.getLong(dateIdx)))
+                    messages.add("[$date] $address: $body")
+                }
             }
+        } catch (_: SecurityException) {
+            return ToolResult.Failure(AppError.PermissionDenied(permission))
+        } catch (e: Exception) {
+            return ToolResult.Failure(AppError.ToolFailed(name, e.message ?: "Failed to read SMS"))
         }
 
         return if (messages.isEmpty()) {
@@ -111,9 +117,11 @@ class SendSmsTool(
         }
 
         val number = (args["number"] as? JsonPrimitive)?.contentOrNull?.trim()
-            ?: return ToolResult.Failure(AppError.InvalidArguments(name, "Missing string 'number'"))
+            ?.takeIf { it.isNotEmpty() }
+            ?: return ToolResult.Failure(AppError.InvalidArguments(name, "Missing or blank string 'number'"))
         val body = (args["body"] as? JsonPrimitive)?.contentOrNull?.trim()
-            ?: return ToolResult.Failure(AppError.InvalidArguments(name, "Missing string 'body'"))
+            ?.takeIf { it.isNotEmpty() }
+            ?: return ToolResult.Failure(AppError.InvalidArguments(name, "Missing or blank string 'body'"))
 
         val smsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             context.getSystemService(SmsManager::class.java)
@@ -121,12 +129,18 @@ class SendSmsTool(
             SmsManager.getDefault()
         } ?: return ToolResult.Failure(AppError.ToolFailed(name, "SmsManager unavailable"))
 
-        val parts = smsManager.divideMessage(body)
-        if (parts.size > 1) {
-            smsManager.sendMultipartTextMessage(number, null, parts, null, null)
-        } else {
-            smsManager.sendTextMessage(number, null, body, null, null)
+        return try {
+            val parts = smsManager.divideMessage(body)
+            if (parts.size > 1) {
+                smsManager.sendMultipartTextMessage(number, null, parts, null, null)
+            } else {
+                smsManager.sendTextMessage(number, null, body, null, null)
+            }
+            ToolResult.Success("SMS sent to $number.")
+        } catch (_: SecurityException) {
+            ToolResult.Failure(AppError.PermissionDenied(permission))
+        } catch (e: Exception) {
+            ToolResult.Failure(AppError.ToolFailed(name, e.message ?: "Failed to send SMS"))
         }
-        return ToolResult.Success("SMS sent to $number.")
     }
 }

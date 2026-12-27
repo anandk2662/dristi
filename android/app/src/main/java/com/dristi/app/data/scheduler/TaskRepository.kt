@@ -105,12 +105,17 @@ class TaskRepository(
         error: String? = null,
         reasoning: String? = null,
         toolTraceJson: String? = null,
+        isManualRun: Boolean = false,
     ): ScheduledTaskEntity? {
         val now = clock()
         val task = dao.getScheduledTask(id) ?: return null
         val spec = task.scheduleSpec()
-        val nextRun = if (task.enabled) ScheduleCalculator.computeNextRunAt(spec, now) else null
-        val stillEnabled = task.enabled && nextRun != null
+        val nextRun = when {
+            isManualRun -> task.nextRunAt.takeIf { it > 0L }
+            task.enabled -> ScheduleCalculator.computeNextRunAt(spec, now)
+            else -> null
+        }
+        val stillEnabled = if (isManualRun) task.enabled else (task.enabled && nextRun != null)
         val updated = task.copy(
             enabled = stillEnabled,
             nextRunAt = nextRun ?: 0L,
@@ -237,12 +242,17 @@ class TaskRepository(
         success: Boolean,
         result: String? = null,
         error: String? = null,
+        isManualRun: Boolean = false,
     ): OfflineTaskEntity? {
         val now = clock()
         val task = dao.getOfflineTask(id) ?: return null
         val spec = task.scheduleSpec()
-        val nextRun = if (task.enabled) ScheduleCalculator.computeNextRunAt(spec, now) else null
-        val stillEnabled = task.enabled && nextRun != null
+        val nextRun = when {
+            isManualRun -> task.nextRunAt.takeIf { it > 0L }
+            task.enabled -> ScheduleCalculator.computeNextRunAt(spec, now)
+            else -> null
+        }
+        val stillEnabled = if (isManualRun) task.enabled else (task.enabled && nextRun != null)
         val updated = task.copy(
             enabled = stillEnabled,
             nextRunAt = nextRun ?: 0L,

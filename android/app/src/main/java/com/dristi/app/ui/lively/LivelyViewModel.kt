@@ -426,12 +426,16 @@ class LivelyViewModel(
 
     fun startScreenShare(resultCode: Int, data: Intent) {
         explicitModeOverride = true
-        screenCaptureManager.stop()
+        screenCaptureManager.stop(stopService = false)
         VisionProjectionService.start(appContext)
         viewModelScope.launch {
-            delay(180)
-            val started = withContext(Dispatchers.IO) {
-                screenCaptureManager.start(resultCode, data)
+            val fgsReady = VisionProjectionService.awaitReady(timeoutMs = 3_000L)
+            val started = if (fgsReady) {
+                withContext(Dispatchers.IO) {
+                    screenCaptureManager.start(resultCode, data)
+                }
+            } else {
+                false
             }
             if (started) {
                 _uiState.update {

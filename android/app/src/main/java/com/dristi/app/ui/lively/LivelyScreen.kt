@@ -312,7 +312,7 @@ fun LivelyScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // Language chip + lock status line (updates live when LLM voice tools run)
             val activeLangCode = uiState.activeLanguageCode

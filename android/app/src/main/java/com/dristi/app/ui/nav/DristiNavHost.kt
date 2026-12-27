@@ -264,6 +264,7 @@ fun DristiNavHost(
                     permissionChecker = container.permissionChecker,
                     noteRepository = container.noteRepository,
                     reminderScheduler = container.reminderScheduler,
+                    appContext = context,
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -284,6 +285,8 @@ fun DristiNavHost(
                 onRefreshUpcoming = viewModel::refreshUpcomingEvents,
                 onDismissDeviceItem = { item -> viewModel.dismissOrDeleteDeviceItem(context, item) },
                 onOpenClockForItem = { item -> viewModel.openClockForItem(context, item) },
+                onOpenSystemAlarms = { viewModel.openSystemAlarms(context) },
+                onOpenSystemTimers = { viewModel.openSystemTimers(context) },
                 onOpenCalendarEvent = { event ->
                     val intent = viewModel.buildOpenEventIntent(event)
                     if (intent != null && intent.resolveActivity(context.packageManager) != null) {

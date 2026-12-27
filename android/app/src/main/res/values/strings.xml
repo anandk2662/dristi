@@ -508,7 +508,7 @@
 
     <!-- Phase D: On this device -->
     <string name="device_items_title">On this device</string>
-    <string name="device_items_empty">No active device items set by Dristi.</string>
+    <string name="device_items_empty">No active reminders or calendar events set by Dristi.</string>
     <string name="device_item_kind_alarm">Alarm</string>
     <string name="device_item_kind_timer">Timer</string>
     <string name="device_item_kind_calendar">Event</string>
@@ -516,6 +516,15 @@
     <string name="device_item_action_dismiss">Dismiss</string>
     <string name="device_item_action_delete">Delete</string>
     <string name="device_item_action_open_clock">Open Clock</string>
+    <string name="clock_action_channel_name">Clock actions</string>
+    <string name="clock_action_channel_desc">Tap-to-open prompts when a background task needs the system Clock app.</string>
+    <string name="system_clock_title">System Clock</string>
+    <string name="system_clock_next_alarm">Next alarm: %1$s</string>
+    <string name="system_clock_no_alarm">No system alarm scheduled</string>
+    <string name="system_clock_alarms_btn">Alarms</string>
+    <string name="system_clock_timers_btn">Timers</string>
+    <string name="scheduled_online_hint">Requires internet &amp; LLM</string>
+    <string name="scheduled_offline_hint">Runs locally on Android — no internet or LLM</string>
     <string name="cd_lively_change_voice">Change voice</string>
     <string name="lively_voice_picker_title">Choose voice</string>
     <string name="lively_voice_preview">Preview</string>
