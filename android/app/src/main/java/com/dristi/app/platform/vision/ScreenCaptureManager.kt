@@ -1,0 +1,167 @@
+package com.dristi.app.platform.vision
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Handler
+import android.os.HandlerThread
+import android.util.DisplayMetrics
+import android.view.WindowManager
+import com.dristi.app.core.log.Log
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Manages an Android MediaProjection session for on-demand screen snapshots.
+ * Never uploads continuous frames — holds only the latest frame in memory until requested.
+ */
+class ScreenCaptureManager(
+    private val context: Context,
+    private val onStopped: () -> Unit = {},
+) {
+    private val latestFrame = AtomicReference<Bitmap?>(null)
+    private var handlerThread: HandlerThread? = null
+    private var handler: Handler? = null
+    private var projection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
+    @Volatile
+    var isActive: Boolean = false
+        private set
+
+    fun start(resultCode: Int, data: Intent): Boolean {
+        stop()
+        val mgr = context.getSystemService(MediaProjectionManager::class.java) ?: return false
+        val metrics = DisplayMetrics()
+        val wm = context.getSystemService(WindowManager::class.java)
+        @Suppress("DEPRECATION")
+        wm?.defaultDisplay?.getRealMetrics(metrics)
+        val rawW = metrics.widthPixels.coerceAtLeast(720)
+        val rawH = metrics.heightPixels.coerceAtLeast(1280)
+        val dpi = metrics.densityDpi.coerceAtLeast(DisplayMetrics.DENSITY_DEFAULT)
+
+        // Cap capture resolution near 1024px to stay light on memory and GPU.
+        val scale = (1024f / maxOf(rawW, rawH).toFloat()).coerceAtMost(1f)
+        val capW = ((rawW * scale).toInt() / 2 * 2).coerceAtLeast(320)
+        val capH = ((rawH * scale).toInt() / 2 * 2).coerceAtLeast(320)
+
+        return try {
+            val mp = mgr.getMediaProjection(resultCode, data) ?: return false
+            val thread = HandlerThread("DristiScreenCapture").apply { start() }
+            val bgHandler = Handler(thread.looper)
+            handlerThread = thread
+            handler = bgHandler
+
+            mp.registerCallback(
+                object : MediaProjection.Callback() {
+                    override fun onStop() {
+                        Log.i(TAG, "MediaProjection stopped by system/user")
+                        releaseResources()
+                        onStopped()
+                    }
+                },
+                bgHandler,
+            )
+
+            val reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
+            reader.setOnImageAvailableListener(
+                { imgReader ->
+                    val img = runCatching { imgReader.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
+                    try {
+                        val plane = img.planes.firstOrNull() ?: return@setOnImageAvailableListener
+                        val buffer = plane.buffer
+                        val pixelStride = plane.pixelStride
+                        val rowStride = plane.rowStride
+                        val rowPadding = rowStride - pixelStride * img.width
+                        val paddedBitmap = Bitmap.createBitmap(
+                            img.width + rowPadding / pixelStride,
+                            img.height,
+                            Bitmap.Config.ARGB_8888,
+                        )
+                        paddedBitmap.copyPixelsFromBuffer(buffer)
+                        val cropped = if (rowPadding > 0) {
+                            val clean = Bitmap.createBitmap(paddedBitmap, 0, 0, img.width, img.height)
+                            paddedBitmap.recycle()
+                            clean
+                        } else {
+                            paddedBitmap
+                        }
+                        val prev = latestFrame.getAndSet(cropped)
+                        if (prev != null && !prev.isRecycled) {
+                            prev.recycle()
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed to read screen frame: ${e.message}")
+                    } finally {
+                        img.close()
+                    }
+                },
+                bgHandler,
+            )
+
+            val display = mp.createVirtualDisplay(
+                "DristiVision",
+                capW,
+                capH,
+                dpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                reader.surface,
+                null,
+                bgHandler,
+            )
+            projection = mp
+            imageReader = reader
+            virtualDisplay = display
+            isActive = true
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to start MediaProjection: ${e.message}")
+            releaseResources()
+            VisionProjectionService.stop(context)
+            false
+        }
+    }
+
+    /**
+     * Returns a copy of the latest screen frame so callers can encode/recycle independently.
+     */
+    fun captureSnapshot(): Bitmap? {
+        val current = latestFrame.get() ?: return null
+        if (current.isRecycled) return null
+        return runCatching {
+            current.copy(Bitmap.Config.ARGB_8888, false)
+        }.getOrNull()
+    }
+
+    fun stop() {
+        val mp = projection
+        projection = null
+        runCatching { mp?.stop() }
+        releaseResources()
+        VisionProjectionService.stop(context)
+    }
+
+    private fun releaseResources() {
+        isActive = false
+        runCatching { virtualDisplay?.release() }
+        virtualDisplay = null
+        runCatching { imageReader?.close() }
+        imageReader = null
+        runCatching { handlerThread?.quitSafely() }
+        handlerThread = null
+        handler = null
+        val old = latestFrame.getAndSet(null)
+        if (old != null && !old.isRecycled) {
+            old.recycle()
+        }
+    }
+
+    companion object {
+        private const val TAG = "ScreenCaptureManager"
+    }
+}

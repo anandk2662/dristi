@@ -1,0 +1,224 @@
+package com.dristi.app.data.vision
+
+import com.dristi.app.core.error.AppError
+import com.dristi.app.core.error.AppResult
+import com.dristi.app.core.log.Log
+import com.dristi.app.data.voice.SarvamVoiceConfig
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+
+enum class VisionModel(
+    val modelId: String,
+    val label: String,
+    val subtitle: String,
+) {
+    GEMMA4(
+        modelId = "gemma4",
+        label = "gemma4",
+        subtitle = "Fast Live Vision",
+    ),
+    GLM5_FLASH(
+        modelId = "glm5.3-flash",
+        label = "glm5.3-flash",
+        subtitle = "Deep Screen/Code Reader",
+    ),
+}
+
+data class VisionReply(
+    val answer: String,
+    val model: String,
+    val latencyMs: Long,
+)
+
+/**
+ * Direct BYOK client for Sarvam AI Token Factory Vision API (`POST /v2/chat/completions`).
+ * Never exposes or logs the subscription key.
+ */
+class SarvamVisionClient(
+    private val endpointUrl: String = SarvamVoiceConfig.LLM_ENDPOINT_URL,
+    private val okHttpClient: OkHttpClient = defaultOkHttpClient(),
+) {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    internal fun buildRequestJson(
+        imageDataUrl: String,
+        prompt: String,
+        model: String,
+    ): String {
+        val body = buildJsonObject {
+            put("model", model.trim().ifBlank { VisionModel.GEMMA4.modelId })
+            put("max_tokens", MAX_TOKENS)
+            put("temperature", TEMPERATURE)
+            put(
+                "messages",
+                buildJsonArray {
+                    add(
+                        buildJsonObject {
+                            put("role", "system")
+                            put("content", SYSTEM_PROMPT)
+                        },
+                    )
+                    add(
+                        buildJsonObject {
+                            put("role", "user")
+                            put(
+                                "content",
+                                buildJsonArray {
+                                    add(
+                                        buildJsonObject {
+                                            put("type", "text")
+                                            put("text", prompt.trim())
+                                        },
+                                    )
+                                    add(
+                                        buildJsonObject {
+                                            put("type", "image_url")
+                                            put(
+                                                "image_url",
+                                                buildJsonObject { put("url", imageDataUrl) },
+                                            )
+                                        },
+                                    )
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+        }
+        return body.toString()
+    }
+
+    internal fun validateInputs(prompt: String, imageDataUrl: String): AppError? {
+        if (prompt.isBlank()) return AppError.BadRequest("Question cannot be empty")
+        if (!imageDataUrl.startsWith("data:image/")) {
+            return AppError.BadRequest("Invalid image frame format")
+        }
+        if (imageDataUrl.length > MAX_DATA_URL_CHARS) {
+            return AppError.BadRequest("Image frame is too large (max ~4 MB)")
+        }
+        return null
+    }
+
+    internal fun mapHttpError(code: Int, rawBody: String, requestId: String?): AppError = when (code) {
+        401, 403 -> AppError.InvalidKey
+        402 -> AppError.InsufficientCredits
+        429 -> AppError.RateLimited(retryAfterSeconds = null)
+        400 -> {
+            val detail = extractErrorMessage(rawBody) ?: requestId ?: "Bad request"
+            AppError.BadRequest(detail)
+        }
+        404 -> AppError.NotFound(extractErrorMessage(rawBody) ?: "Model or endpoint not found")
+        in 500..599 -> AppError.ServerError(code, requestId ?: extractErrorMessage(rawBody))
+        else -> AppError.MalformedResponse("HTTP $code: ${extractErrorMessage(rawBody) ?: "Unexpected error"}")
+    }
+
+    private fun extractErrorMessage(rawBody: String): String? = runCatching {
+        val root = json.parseToJsonElement(rawBody).jsonObject
+        val err = root["error"]?.jsonObject
+        err?.get("message")?.jsonPrimitive?.contentOrNull
+            ?: root["message"]?.jsonPrimitive?.contentOrNull
+            ?: root["detail"]?.jsonPrimitive?.contentOrNull
+    }.getOrNull()
+
+    suspend fun analyzeFrame(
+        apiKey: String,
+        imageDataUrl: String,
+        prompt: String,
+        model: VisionModel = VisionModel.GEMMA4,
+    ): AppResult<VisionReply> = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) return@withContext AppResult.Failure(AppError.MissingKey)
+
+        validateInputs(prompt, imageDataUrl)?.let { return@withContext AppResult.Failure(it) }
+
+        val payload = buildRequestJson(
+            imageDataUrl = imageDataUrl,
+            prompt = prompt,
+            model = model.modelId,
+        )
+        val request = Request.Builder()
+            .url(endpointUrl)
+            .header(SarvamVoiceConfig.AUTH_HEADER, cleanKey)
+            .header("Content-Type", "application/json")
+            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        val startMs = System.currentTimeMillis()
+        try {
+            okHttpClient.newCall(request).execute().use { response ->
+                val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
+                val rawBody = response.body?.string().orEmpty()
+                val reqId = response.header("x-request-id") ?: response.header("request-id")
+
+                if (!response.isSuccessful) {
+                    Log.w(TAG, "Vision HTTP ${response.code} model=${model.modelId} reqId=$reqId")
+                    return@withContext AppResult.Failure(mapHttpError(response.code, rawBody, reqId))
+                }
+
+                val answer = parseAnswer(rawBody)
+                    ?: return@withContext AppResult.Failure(
+                        AppError.MalformedResponse("Empty response from ${model.modelId}"),
+                    )
+
+                AppResult.Success(
+                    VisionReply(
+                        answer = answer.trim(),
+                        model = model.modelId,
+                        latencyMs = elapsed,
+                    ),
+                )
+            }
+        } catch (e: SocketTimeoutException) {
+            AppResult.Failure(AppError.Timeout)
+        } catch (e: IOException) {
+            AppResult.Failure(AppError.NetworkUnavailable(e.message ?: "Connection failed"))
+        } catch (e: Exception) {
+            AppResult.Failure(AppError.MalformedResponse(e.message ?: "Vision error"))
+        }
+    }
+
+    internal fun parseAnswer(rawBody: String): String? = runCatching {
+        val root = json.parseToJsonElement(rawBody).jsonObject
+        val choices = root["choices"]?.jsonArray ?: return@runCatching null
+        val first = choices.firstOrNull()?.jsonObject ?: return@runCatching null
+        val message = first["message"]?.jsonObject ?: return@runCatching null
+        val contentElement = message["content"] ?: return@runCatching null
+        contentElement.jsonPrimitive.contentOrNull?.takeIf { it.isNotBlank() }
+    }.getOrNull()
+
+    companion object {
+        private const val TAG = "SarvamVisionClient"
+        private const val MAX_TOKENS = 300
+        private const val TEMPERATURE = 0.3
+        private const val MAX_DATA_URL_CHARS = 5_500_000
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        const val SYSTEM_PROMPT =
+            "You are a real-time visual assistant looking at a live camera feed or screen share. " +
+                "Answer the user's question directly in 2-3 concise sentences based ONLY on what is " +
+                "clearly visible in the image. If text, code, or an object is too blurry or cut off " +
+                "to read, state that immediately instead of guessing."
+
+        fun defaultOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .writeTimeout(45, TimeUnit.SECONDS)
+            .build()
+    }
+}

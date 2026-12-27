@@ -1,13 +1,22 @@
 package com.dristi.app.ui.documents
 
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.dristi.app.core.error.AppError
 import com.dristi.app.core.error.AppResult
+import com.dristi.app.data.documents.ClassifyResultSummary
+import com.dristi.app.data.documents.DocumentAiCatalog
+import com.dristi.app.data.documents.DocumentClassifyCategory
 import com.dristi.app.data.documents.DocumentEntity
+import com.dristi.app.data.documents.DocumentExtractFormat
+import com.dristi.app.data.documents.DocumentParseFormat
 import com.dristi.app.data.documents.DocumentRepository
 import com.dristi.app.data.documents.DocumentSource
+import com.dristi.app.data.documents.ExtractedFieldSummary
+import com.dristi.app.data.documents.SplitSegmentSummary
 import com.dristi.app.platform.documents.DocumentPreprocessor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,8 +29,12 @@ import kotlinx.coroutines.withContext
 
 data class DocumentsUiState(
     val documents: List<DocumentEntity> = emptyList(),
+    val selectedLanguage: String = "en-IN",
+    val selectedParseFormat: DocumentParseFormat = DocumentParseFormat.MD,
     val isUploading: Boolean = false,
     val isExtracting: Boolean = false,
+    val isClassifying: Boolean = false,
+    val isSplitting: Boolean = false,
     val error: String? = null,
 )
 
@@ -41,11 +54,20 @@ class DocumentsViewModel(
         }
     }
 
+    fun selectLanguage(code: String) {
+        _uiState.update { it.copy(selectedLanguage = DocumentAiCatalog.normalizeDocLanguage(code)) }
+    }
+
+    fun selectParseFormat(format: DocumentParseFormat) {
+        _uiState.update { it.copy(selectedParseFormat = format) }
+    }
+
     fun clearError() {
         _uiState.update { it.copy(error = null) }
     }
 
     fun uploadDocument(uri: Uri) {
+        val current = _uiState.value
         viewModelScope.launch {
             _uiState.update { it.copy(isUploading = true, error = null) }
             val result = withContext(Dispatchers.IO) {
@@ -56,6 +78,8 @@ class DocumentsViewModel(
                         file = prepared.file,
                         mimeType = prepared.mimeType,
                         source = DocumentSource.PICKER,
+                        languageOverride = current.selectedLanguage,
+                        outputFormat = current.selectedParseFormat.wireValue,
                     )
                 }
             }
@@ -66,11 +90,43 @@ class DocumentsViewModel(
         }
     }
 
+    fun scanDocumentBitmap(bitmap: Bitmap) {
+        val current = _uiState.value
+        viewModelScope.launch {
+            _uiState.update { it.copy(isUploading = true, error = null) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val prepared = documentPreprocessor.prepareFromBitmap(
+                        bitmap = bitmap,
+                        title = "Scan_${System.currentTimeMillis() % 100_000}",
+                    )
+                    documentRepository.ingestAndParse(
+                        title = prepared.title,
+                        file = prepared.file,
+                        mimeType = prepared.mimeType,
+                        source = DocumentSource.CAMERA,
+                        languageOverride = current.selectedLanguage,
+                        outputFormat = current.selectedParseFormat.wireValue,
+                    )
+                }
+            }
+            result.onFailure { err ->
+                _uiState.update { it.copy(error = err.message ?: "Failed to scan document") }
+            }
+            _uiState.update { it.copy(isUploading = false) }
+        }
+    }
+
     fun retryDocument(id: String) {
+        val current = _uiState.value
         viewModelScope.launch {
             _uiState.update { it.copy(error = null) }
             withContext(Dispatchers.IO) {
-                documentRepository.retryParse(id)
+                documentRepository.retryParse(
+                    id = id,
+                    languageOverride = current.selectedLanguage,
+                    outputFormat = current.selectedParseFormat.wireValue,
+                )
             }
         }
     }
@@ -83,22 +139,105 @@ class DocumentsViewModel(
         }
     }
 
-    fun extractFields(id: String, schemaJson: String, onDone: () -> Unit) {
+    fun extractFields(
+        id: String,
+        schemaJson: String,
+        outputFormat: DocumentExtractFormat = DocumentExtractFormat.JSON,
+        onDone: () -> Unit = {},
+    ) {
         if (schemaJson.isBlank()) {
-            _uiState.update { it.copy(error = "Enter a JSON schema") }
+            _uiState.update { it.copy(error = "Enter a valid JSON schema") }
             return
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isExtracting = true, error = null) }
             val res = withContext(Dispatchers.IO) {
-                documentRepository.extractFields(id, schemaJson.trim())
+                documentRepository.extractFields(id, schemaJson.trim(), outputFormat.wireValue)
             }
             when (res) {
                 is AppResult.Success -> onDone()
-                is AppResult.Failure -> _uiState.update { it.copy(error = res.error.toString()) }
+                is AppResult.Failure -> _uiState.update { it.copy(error = friendlyError(res.error)) }
             }
             _uiState.update { it.copy(isExtracting = false) }
         }
+    }
+
+    fun classifyDocument(
+        id: String,
+        categoriesCsv: String,
+        maxPages: Int = 3,
+    ) {
+        val categories = categoriesCsv
+            .split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .map { label ->
+                DocumentAiCatalog.DEFAULT_CLASSIFY_CATEGORIES.firstOrNull {
+                    it.type.equals(label, ignoreCase = true)
+                } ?: DocumentClassifyCategory(type = label)
+            }
+        if (categories.isEmpty()) {
+            _uiState.update { it.copy(error = "Enter at least one category") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isClassifying = true, error = null) }
+            val res = withContext(Dispatchers.IO) {
+                documentRepository.classifyDocument(
+                    id = id,
+                    categories = categories,
+                    unmatchedBehavior = "suggest_type",
+                    maxPages = maxPages,
+                )
+            }
+            if (res is AppResult.Failure) {
+                _uiState.update { it.copy(error = friendlyError(res.error)) }
+            }
+            _uiState.update { it.copy(isClassifying = false) }
+        }
+    }
+
+    fun splitDocument(
+        id: String,
+        categoriesCsv: String,
+    ) {
+        val categories = categoriesCsv
+            .split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSplitting = true, error = null) }
+            val res = withContext(Dispatchers.IO) {
+                documentRepository.splitDocument(id = id, categories = categories)
+            }
+            if (res is AppResult.Failure) {
+                _uiState.update { it.copy(error = friendlyError(res.error)) }
+            }
+            _uiState.update { it.copy(isSplitting = false) }
+        }
+    }
+
+    fun parseExtractedFields(rawJson: String): List<ExtractedFieldSummary> =
+        documentRepository.parseExtractedFields(rawJson)
+
+    fun parseClassifyResult(rawJson: String): ClassifyResultSummary? =
+        documentRepository.parseClassifyResult(rawJson)
+
+    fun parseSplitResult(rawJson: String): List<SplitSegmentSummary> =
+        documentRepository.parseSplitResult(rawJson)
+
+    private fun friendlyError(error: AppError): String = when (error) {
+        AppError.MissingKey -> "Missing Sarvam API key — add it in Settings."
+        AppError.InvalidKey -> "Invalid API key (401/403)."
+        AppError.InsufficientCredits -> "Out of Sarvam credits (402). Top up in Dashboard."
+        is AppError.RateLimited -> "Rate limit hit (429). Please retry shortly."
+        is AppError.BadRequest -> "Request rejected (400): ${error.requestId ?: "check schema/file"}"
+        is AppError.NotFound -> "Not found (404): ${error.model ?: "resource"}"
+        is AppError.ServerError -> "Server error (${error.status}): ${error.requestId ?: "try again"}"
+        is AppError.NetworkUnavailable -> "Network error: ${error.cause ?: "offline"}"
+        AppError.Timeout -> "Document job timed out."
+        is AppError.MalformedResponse -> "Unexpected response: ${error.detail ?: "parse error"}"
+        else -> error.toString()
     }
 
     class Factory(
