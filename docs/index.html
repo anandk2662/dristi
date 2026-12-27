@@ -44,6 +44,7 @@
       </a>
 
       <div class="nav-links" id="navLinks">
+        <a href="#film">Launch Film</a>
         <a href="#pillars">Features</a>
         <a href="#languages">Languages</a>
         <a href="#screenshots">Screens</a>
@@ -199,6 +200,68 @@
     <!-- Infinite Horizontal Marquee Reel (compact on mobile, pauses on hover) -->
     <section class="marquee-band" aria-label="Live app screenshot reel">
       <div class="marquee-track" id="marqueeRowA"></div>
+    </section>
+
+    <!-- 22-Second Remastered Launch Film -->
+    <section id="film" class="section film-section">
+      <div class="container film-grid reveal">
+        <div class="film-copy">
+          <span class="eyebrow">Launch Film · 22 s · 60 fps</span>
+          <h2>Watch Dristi turn voice into action.</h2>
+          <p>
+            A crisp 22-second walkthrough remastered at <strong>60 fps</strong> with smooth motion-interpolated
+            transitions, Indian-English voiceover, and custom sound design.
+          </p>
+
+          <ul class="film-highlights">
+            <li>
+              <span class="film-dot" aria-hidden="true"></span>
+              <span><strong>Live Voice</strong> — real-time Lively sessions in native Indian languages</span>
+            </li>
+            <li>
+              <span class="film-dot" aria-hidden="true"></span>
+              <span><strong>Real Android Tools</strong> — alarms, SMS &amp; routines with inspectable traces</span>
+            </li>
+            <li>
+              <span class="film-dot" aria-hidden="true"></span>
+              <span><strong>Private BYOK</strong> — runs straight on your phone with zero backend</span>
+            </li>
+          </ul>
+
+          <div class="film-actions">
+            <button type="button" class="btn btn-primary btn-lg" id="filmPlayBtn">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M8 5v14l11-7z"></path>
+              </svg>
+              Play with sound
+            </button>
+            <a class="btn btn-secondary btn-lg" href="#screenshots">Browse screens</a>
+          </div>
+        </div>
+
+        <div class="film-player-wrap">
+          <div class="film-glow" aria-hidden="true"></div>
+          <div class="film-frame" id="filmFrame">
+            <video
+              id="launchVideo"
+              src="assets/dristi-launch.mp4"
+              poster="assets/dristi-launch-poster.jpg"
+              playsinline
+              preload="metadata"
+              controls
+              aria-label="Dristi 22-second launch showcase video"
+            ></video>
+            <button type="button" class="film-overlay-play" id="filmOverlayPlay" aria-label="Play launch video with sound">
+              <span class="film-play-circle">
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M8 5v14l11-7z"></path>
+                </svg>
+              </span>
+              <span class="film-overlay-label">0:22 · 60 fps · Sound on</span>
+            </button>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- 3 Core Pillars -->

@@ -51,12 +51,17 @@ sealed class DristiRoute(val route: String) {
     data object Chat : DristiRoute("chat")
     data object Permissions : DristiRoute("permissions")
     data object ScheduledTasks : DristiRoute("scheduled_tasks")
-    data object Lively : DristiRoute("lively?conversationId={conversationId}") {
+    data object Lively : DristiRoute("lively?conversationId={conversationId}&startCamera={startCamera}") {
         const val BASE_ROUTE = "lively"
         const val ARG_CONVERSATION_ID = "conversationId"
-        fun createRoute(conversationId: String? = null): String =
-            if (conversationId.isNullOrBlank()) BASE_ROUTE
-            else "$BASE_ROUTE?$ARG_CONVERSATION_ID=${Uri.encode(conversationId)}"
+        const val ARG_START_CAMERA = "startCamera"
+        fun createRoute(conversationId: String? = null, startWithCamera: Boolean = false): String {
+            val params = buildList {
+                if (!conversationId.isNullOrBlank()) add("$ARG_CONVERSATION_ID=${Uri.encode(conversationId)}")
+                if (startWithCamera) add("$ARG_START_CAMERA=true")
+            }
+            return if (params.isEmpty()) BASE_ROUTE else "$BASE_ROUTE?${params.joinToString("&")}"
+        }
     }
     data object LivelySettings : DristiRoute("lively_settings")
     data object Documents : DristiRoute("documents")
@@ -195,7 +200,10 @@ fun DristiNavHost(
                 onOpenScheduledTasks = { navController.safeNavigate(DristiRoute.ScheduledTasks.route) },
                 onOpenLively = { navController.safeNavigate(DristiRoute.Lively.createRoute(null)) },
                 onContinueInLively = { id ->
-                    navController.safeNavigate(DristiRoute.Lively.createRoute(id))
+                    navController.safeNavigate(DristiRoute.Lively.createRoute(id, startWithCamera = false))
+                },
+                onOpenLivelyCamera = { id ->
+                    navController.safeNavigate(DristiRoute.Lively.createRoute(id, startWithCamera = true))
                 },
                 onOpenNotes = { navController.safeNavigate(DristiRoute.Notes.route) },
                 onOpenDocuments = { navController.safeNavigate(DristiRoute.Documents.route) },
@@ -339,9 +347,14 @@ fun DristiNavHost(
                     nullable = true
                     defaultValue = null
                 },
+                navArgument(DristiRoute.Lively.ARG_START_CAMERA) {
+                    type = NavType.BoolType
+                    defaultValue = false
+                },
             ),
         ) { backStackEntry ->
             val conversationId = backStackEntry.arguments?.getString(DristiRoute.Lively.ARG_CONVERSATION_ID)
+            val startCamera = backStackEntry.arguments?.getBoolean(DristiRoute.Lively.ARG_START_CAMERA) == true
             val viewModel: LivelyViewModel = viewModel(
                 factory = LivelyViewModel.Factory(
                     context = context,
@@ -349,7 +362,9 @@ fun DristiNavHost(
                     settingsRepository = container.settingsRepository,
                     voiceSessionManager = container.voiceSessionManager,
                     localPreviewPlayer = container.localVoicePreviewPlayer,
+                    visionClient = container.sarvamVisionClient,
                     initialConversationId = conversationId,
+                    initialStartWithCamera = startCamera,
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -359,6 +374,16 @@ fun DristiNavHost(
                 onStopSession = viewModel::stopSession,
                 onToggleLiveText = viewModel::toggleLiveText,
                 onSetVideoEnabled = viewModel::setVideoEnabled,
+                onSelectMediaMode = viewModel::selectMediaMode,
+                onFlipCamera = viewModel::flipCamera,
+                onRegisterCameraSnapshot = viewModel::registerCameraSnapshotProvider,
+                onStartScreenShare = viewModel::startScreenShare,
+                onScreenShareCancelled = viewModel::onScreenShareCancelled,
+                onPhotoSelected = viewModel::onPhotoSelected,
+                onSelectVisionModel = viewModel::selectVisionModel,
+                onVisionPromptChange = viewModel::onVisionPromptChange,
+                onAskVisionNow = viewModel::askVisionNow,
+                onClearVisionError = viewModel::clearVisionError,
                 onSelectSpeaker = viewModel::selectSpeaker,
                 onPreviewSpeaker = viewModel::previewSpeaker,
                 onStopPreview = viewModel::stopPreview,

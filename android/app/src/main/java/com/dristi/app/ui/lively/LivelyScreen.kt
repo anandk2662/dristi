@@ -1,16 +1,22 @@
 package com.dristi.app.ui.lively
 
 import android.Manifest
+import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,6 +37,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -39,10 +48,12 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -59,6 +70,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -66,6 +80,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -74,10 +89,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.dristi.app.R
 import com.dristi.app.core.error.toUserMessage
+import com.dristi.app.data.vision.VisionModel
 import com.dristi.app.data.voice.SarvamVoiceConfig
 import com.dristi.app.domain.voice.SpeechTextSync
 import com.dristi.app.domain.voice.VoiceSessionState
-import com.dristi.app.platform.audio.BackCameraPreview
+import com.dristi.app.platform.vision.VisionCameraPreview
 import com.dristi.app.ui.components.ErrorBanner
 import com.dristi.app.ui.components.ToolTraceDropdown
 import com.dristi.app.ui.theme.DristiRadii
@@ -90,6 +106,16 @@ fun LivelyScreen(
     onStopSession: () -> Unit,
     onToggleLiveText: () -> Unit,
     onSetVideoEnabled: (Boolean) -> Unit,
+    onSelectMediaMode: (LivelyMediaMode) -> Unit = {},
+    onFlipCamera: () -> Unit = {},
+    onRegisterCameraSnapshot: (() -> Bitmap?) -> Unit = {},
+    onStartScreenShare: (Int, Intent) -> Unit = { _, _ -> },
+    onScreenShareCancelled: () -> Unit = {},
+    onPhotoSelected: (Uri) -> Unit = {},
+    onSelectVisionModel: (VisionModel) -> Unit = {},
+    onVisionPromptChange: (String) -> Unit = {},
+    onAskVisionNow: () -> Unit = {},
+    onClearVisionError: () -> Unit = {},
     onSelectSpeaker: (String) -> Unit = {},
     onPreviewSpeaker: (String) -> Unit = {},
     onStopPreview: () -> Unit = {},
@@ -116,7 +142,24 @@ fun LivelyScreen(
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        if (granted) onSetVideoEnabled(true) else onCameraPermissionDenied()
+        if (granted) onSelectMediaMode(LivelyMediaMode.CAMERA) else onCameraPermissionDenied()
+    }
+
+    val screenCaptureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            onStartScreenShare(result.resultCode, data)
+        } else {
+            onScreenShareCancelled()
+        }
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) onPhotoSelected(uri)
     }
 
     val handleStartStop: () -> Unit = {
@@ -135,19 +178,30 @@ fun LivelyScreen(
         }
     }
 
-    val handleToggleVideo: () -> Unit = {
-        if (uiState.videoEnabled) {
-            onSetVideoEnabled(false)
+    val handleSelectCamera: () -> Unit = {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            onSelectMediaMode(LivelyMediaMode.CAMERA)
         } else {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.CAMERA,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (granted) {
-                onSetVideoEnabled(true)
-            } else {
-                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-            }
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    val handleToggleVideo: () -> Unit = {
+        if (uiState.mediaMode == LivelyMediaMode.CAMERA) {
+            onSelectMediaMode(LivelyMediaMode.VOICE)
+        } else {
+            handleSelectCamera()
+        }
+    }
+
+    val handleStartScreen: () -> Unit = {
+        val mgr = context.getSystemService(MediaProjectionManager::class.java)
+        if (mgr != null) {
+            screenCaptureLauncher.launch(mgr.createScreenCaptureIntent())
         }
     }
 
@@ -181,7 +235,9 @@ fun LivelyScreen(
     }
 
     Scaffold(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             Row(
@@ -281,8 +337,73 @@ fun LivelyScreen(
                     onClick = onDismissCameraUnavailableBanner,
                 )
             }
+            if (!uiState.visionError.isNullOrBlank()) {
+                ErrorBanner(
+                    message = uiState.visionError,
+                    onClick = onClearVisionError,
+                )
+            }
 
-            // Center stage: back camera preview (Audio+Video) or ambient voice orb (Audio only)
+            // Unified Media Mode Strip: Voice | Camera | Screen | Photo
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                LivelyModePill(
+                    label = "Voice",
+                    selected = uiState.mediaMode == LivelyMediaMode.VOICE,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSelectMediaMode(LivelyMediaMode.VOICE) },
+                )
+                LivelyModePill(
+                    label = "Camera",
+                    selected = uiState.mediaMode == LivelyMediaMode.CAMERA,
+                    modifier = Modifier.weight(1f),
+                    onClick = handleSelectCamera,
+                )
+                LivelyModePill(
+                    label = "Screen",
+                    selected = uiState.mediaMode == LivelyMediaMode.SCREEN,
+                    modifier = Modifier.weight(1f),
+                    onClick = handleStartScreen,
+                )
+                LivelyModePill(
+                    label = "Photo",
+                    selected = uiState.mediaMode == LivelyMediaMode.PHOTO,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    },
+                )
+            }
+
+            // Vision model toggle appears whenever a visual source is active
+            if (uiState.mediaMode != LivelyMediaMode.VOICE) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    VisionModel.entries.forEach { option ->
+                        FilterChip(
+                            selected = uiState.visionModel == option,
+                            onClick = { onSelectVisionModel(option) },
+                            label = {
+                                Text(
+                                    text = "${option.label} · ${option.subtitle}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+
+            // Center stage: camera preview, screen snapshot, photo, or ambient voice orb
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -291,56 +412,114 @@ fun LivelyScreen(
                     .background(MaterialTheme.colorScheme.surfaceContainer),
                 contentAlignment = Alignment.Center,
             ) {
-                if (uiState.videoEnabled && hasCameraPermission) {
-                    BackCameraPreview(
-                        modifier = Modifier.fillMaxSize(),
-                        onUnavailable = onCameraUnavailable,
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(DristiRadii.Pill),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(12.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.lively_back_camera_badge),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                when (uiState.mediaMode) {
+                    LivelyMediaMode.CAMERA -> if (hasCameraPermission) {
+                        VisionCameraPreview(
+                            lensFacing = uiState.lensFacing,
+                            modifier = Modifier.fillMaxSize(),
+                            onSnapshotProviderReady = onRegisterCameraSnapshot,
+                            onUnavailable = onCameraUnavailable,
                         )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(DristiRadii.Pill),
-                        color = when (uiState.voice.state) {
-                            VoiceSessionState.LISTENING -> MaterialTheme.colorScheme.primary.copy(alpha = 0.90f)
-                            VoiceSessionState.SPEAKING -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.90f)
-                            VoiceSessionState.ERROR -> MaterialTheme.colorScheme.error.copy(alpha = 0.90f)
-                            else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
-                        },
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(12.dp),
-                    ) {
-                        Text(
-                            text = stateLabel,
-                            style = MaterialTheme.typography.labelSmall,
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(12.dp)
+                                .clip(RoundedCornerShape(DristiRadii.Pill))
+                                .clickable(onClick = onFlipCamera),
+                            shape = RoundedCornerShape(DristiRadii.Pill),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
+                        ) {
+                            Text(
+                                text = "Flip camera",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(DristiRadii.Pill),
                             color = when (uiState.voice.state) {
-                                VoiceSessionState.LISTENING -> MaterialTheme.colorScheme.onPrimary
-                                VoiceSessionState.SPEAKING -> MaterialTheme.colorScheme.onTertiary
-                                VoiceSessionState.ERROR -> MaterialTheme.colorScheme.onError
-                                else -> MaterialTheme.colorScheme.onSurface
+                                VoiceSessionState.LISTENING -> MaterialTheme.colorScheme.primary.copy(alpha = 0.90f)
+                                VoiceSessionState.SPEAKING -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.90f)
+                                VoiceSessionState.ERROR -> MaterialTheme.colorScheme.error.copy(alpha = 0.90f)
+                                else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
                             },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(12.dp),
+                        ) {
+                            Text(
+                                text = stateLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = when (uiState.voice.state) {
+                                    VoiceSessionState.LISTENING -> MaterialTheme.colorScheme.onPrimary
+                                    VoiceSessionState.SPEAKING -> MaterialTheme.colorScheme.onTertiary
+                                    VoiceSessionState.ERROR -> MaterialTheme.colorScheme.onError
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    } else {
+                        LivelyVoiceOrb(
+                            voiceState = uiState.voice.state,
+                            statusText = stateLabel,
                         )
                     }
-                } else {
-                    LivelyVoiceOrb(
-                        voiceState = uiState.voice.state,
-                        statusText = stateLabel,
-                    )
+                    LivelyMediaMode.SCREEN -> {
+                        val screenBmp = uiState.latestScreenPreview
+                        if (screenBmp != null && !screenBmp.isRecycled) {
+                            Image(
+                                bitmap = screenBmp.asImageBitmap(),
+                                contentDescription = "Screen preview",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            LivelyVoiceOrb(
+                                voiceState = uiState.voice.state,
+                                statusText = "Screen share ready",
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(DristiRadii.Pill),
+                            color = Color.Black.copy(alpha = 0.72f),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(12.dp),
+                        ) {
+                            Text(
+                                text = "Screen + Voice · snapshot sent only on turn",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                    LivelyMediaMode.PHOTO -> {
+                        val photoBmp = uiState.selectedPhotoPreview
+                        if (photoBmp != null && !photoBmp.isRecycled) {
+                            Image(
+                                bitmap = photoBmp.asImageBitmap(),
+                                contentDescription = "Selected photo",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            LivelyVoiceOrb(
+                                voiceState = uiState.voice.state,
+                                statusText = "Pick a photo to inspect",
+                            )
+                        }
+                    }
+                    else -> {
+                        LivelyVoiceOrb(
+                            voiceState = uiState.voice.state,
+                            statusText = stateLabel,
+                        )
+                    }
                 }
 
                 // Live transcript / speech-synced reply overlay (always saved to DB)
@@ -424,11 +603,32 @@ fun LivelyScreen(
                                 )
                             }
                             if (fullAssistantText.isNotBlank()) {
-                                Text(
-                                    text = stringResource(R.string.lively_assistant_label),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    val thumb = uiState.lastCapturedThumbnail
+                                    if (thumb != null && !thumb.isRecycled && uiState.mediaMode != LivelyMediaMode.VOICE) {
+                                        Image(
+                                            bitmap = thumb.asImageBitmap(),
+                                            contentDescription = "Captured frame",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(RoundedCornerShape(6.dp)),
+                                        )
+                                    }
+                                    Text(
+                                        text = buildString {
+                                            append(stringResource(R.string.lively_assistant_label))
+                                            if (uiState.mediaMode != LivelyMediaMode.VOICE && uiState.lastVisionLatencyMs != null) {
+                                                append(" · ${uiState.visionModel.label} · ${uiState.lastVisionLatencyMs} ms")
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
                                 if (syncedAssistantText.isNotBlank()) {
                                     Text(
                                         text = syncedAssistantText,
@@ -450,6 +650,48 @@ fun LivelyScreen(
                                     color = MaterialTheme.colorScheme.error,
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            // Quick "Ask view" bar when a visual source is active inside Lively
+            if (uiState.mediaMode != LivelyMediaMode.VOICE) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = uiState.visionPrompt,
+                        onValueChange = onVisionPromptChange,
+                        placeholder = { Text("Ask about this view (or just speak)…", maxLines = 1) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { onAskVisionNow() }),
+                        shape = RoundedCornerShape(DristiRadii.Pill),
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = onAskVisionNow,
+                        enabled = !uiState.isAnalyzingView,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                    ) {
+                        if (uiState.isAnalyzingView) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        } else {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_arrow_up),
+                                contentDescription = "Ask about view",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                            )
                         }
                     }
                 }
@@ -683,6 +925,35 @@ private fun LivelySecondaryControl(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+@Composable
+private fun LivelyModePill(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = modifier
+            .heightIn(min = 38.dp)
+            .clip(RoundedCornerShape(DristiRadii.Pill))
+            .clickable(role = Role.Button, onClick = onClick),
+        shape = RoundedCornerShape(DristiRadii.Pill),
+        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

@@ -461,4 +461,22 @@
     if (e.key === "ArrowLeft") openLightbox(lbIndex - 1);
     if (e.key === "ArrowRight") openLightbox(lbIndex + 1);
   });
+
+  // 11. Remastered Launch Film Controls
+  const launchVideo = document.getElementById("launchVideo");
+  const filmOverlayPlay = document.getElementById("filmOverlayPlay");
+  const filmPlayBtn = document.getElementById("filmPlayBtn");
+
+  function playFilmWithSound() {
+    if (!launchVideo) return;
+    launchVideo.muted = false;
+    launchVideo.play().catch(() => {});
+    filmOverlayPlay?.classList.add("is-hidden");
+    launchVideo.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  filmOverlayPlay?.addEventListener("click", playFilmWithSound);
+  filmPlayBtn?.addEventListener("click", playFilmWithSound);
+  launchVideo?.addEventListener("play", () => filmOverlayPlay?.classList.add("is-hidden"));
+  launchVideo?.addEventListener("ended", () => filmOverlayPlay?.classList.remove("is-hidden"));
 })();

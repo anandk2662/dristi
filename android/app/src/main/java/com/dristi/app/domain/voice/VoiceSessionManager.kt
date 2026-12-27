@@ -81,6 +81,15 @@ class VoiceSessionManager(
         )
         suspend fun onAssistantReplyFailed(turnId: Long, error: AppError)
         fun currentConversationId(): String? = null
+        /**
+         * Optional multimodal override used when Camera/Screen/Photo mode is active inside Lively.
+         * Returning `null` falls through to the standard text/tool LLM pipeline.
+         */
+        suspend fun tryVisualReply(
+            turnId: Long,
+            text: String,
+            languageCode: String?,
+        ): com.dristi.app.core.error.AppResult<String>? = null
     }
 
     private val ownScope = externalScope ?: CoroutineScope(SupervisorJob() + dispatcher)
@@ -404,70 +413,80 @@ class VoiceSessionManager(
                 var replyToolCalls: List<ToolCallRecord> = emptyList()
                 var llmError: AppError? = null
 
-                withContext(ActiveConversationElement(callbacks.currentConversationId())) {
-                    voiceChatService.send(history).collect { event ->
-                    if (!isCurrentTurn(turnId)) return@collect
-                    when (event) {
-                        is ChatEvent.Thinking -> {
-                            replyReasoning = (replyReasoning.orEmpty() + event.text).takeIf { it.isNotBlank() }
-                            _state.update { it.copy(assistantReasoning = replyReasoning) }
-                        }
-                        is ChatEvent.ToolCallStarted -> {
-                            val running = com.dristi.app.data.chat.ToolCallRecord(
-                                id = event.callId,
-                                callId = event.callId,
-                                toolName = event.toolName,
-                                argumentsJson = event.argumentsJson,
-                                resultText = "",
-                                status = com.dristi.app.data.chat.ToolCallStatus.RUNNING,
-                                orderIndex = replyToolCalls.size,
-                            )
-                            replyToolCalls = replyToolCalls.filterNot { it.callId == event.callId } + running
-                            _state.update {
-                                it.copy(
-                                    activeToolName = event.toolName,
-                                    toolCalls = replyToolCalls,
-                                )
-                            }
-                        }
-                        is ChatEvent.ToolCallCompleted -> {
-                            replyToolCalls = replyToolCalls.filterNot { it.callId == event.record.callId } + event.record
-                            _state.update {
-                                it.copy(
-                                    activeToolName = null,
-                                    toolCalls = replyToolCalls,
-                                )
-                            }
-                        }
-                        is ChatEvent.Completed -> {
-                            replyText = event.text
-                            replyReasoning = event.reasoning ?: replyReasoning
-                            if (event.toolCalls.isNotEmpty()) {
-                                replyToolCalls = event.toolCalls
-                            }
-                            _state.update {
-                                it.copy(
-                                    activeToolName = null,
-                                    assistantReasoning = replyReasoning,
-                                    toolCalls = replyToolCalls,
-                                )
-                            }
-                        }
-                        is ChatEvent.Failed -> {
-                            llmError = event.error
-                            if (!event.reasoning.isNullOrBlank()) replyReasoning = event.reasoning
-                            if (event.toolCalls.isNotEmpty()) replyToolCalls = event.toolCalls
-                            _state.update {
-                                it.copy(
-                                    activeToolName = null,
-                                    assistantReasoning = replyReasoning,
-                                    toolCalls = replyToolCalls,
-                                )
-                            }
-                        }
-                        else -> Unit
+                val visualOverride = callbacks.tryVisualReply(turnId, utterance, resolvedSpokenLanguage)
+                if (!isCurrentTurn(turnId)) return@launch
+
+                if (visualOverride != null) {
+                    when (visualOverride) {
+                        is com.dristi.app.core.error.AppResult.Success -> replyText = visualOverride.value
+                        is com.dristi.app.core.error.AppResult.Failure -> llmError = visualOverride.error
                     }
-                }
+                } else {
+                    withContext(ActiveConversationElement(callbacks.currentConversationId())) {
+                        voiceChatService.send(history).collect { event ->
+                        if (!isCurrentTurn(turnId)) return@collect
+                        when (event) {
+                            is ChatEvent.Thinking -> {
+                                replyReasoning = (replyReasoning.orEmpty() + event.text).takeIf { it.isNotBlank() }
+                                _state.update { it.copy(assistantReasoning = replyReasoning) }
+                            }
+                            is ChatEvent.ToolCallStarted -> {
+                                val running = com.dristi.app.data.chat.ToolCallRecord(
+                                    id = event.callId,
+                                    callId = event.callId,
+                                    toolName = event.toolName,
+                                    argumentsJson = event.argumentsJson,
+                                    resultText = "",
+                                    status = com.dristi.app.data.chat.ToolCallStatus.RUNNING,
+                                    orderIndex = replyToolCalls.size,
+                                )
+                                replyToolCalls = replyToolCalls.filterNot { it.callId == event.callId } + running
+                                _state.update {
+                                    it.copy(
+                                        activeToolName = event.toolName,
+                                        toolCalls = replyToolCalls,
+                                    )
+                                }
+                            }
+                            is ChatEvent.ToolCallCompleted -> {
+                                replyToolCalls = replyToolCalls.filterNot { it.callId == event.record.callId } + event.record
+                                _state.update {
+                                    it.copy(
+                                        activeToolName = null,
+                                        toolCalls = replyToolCalls,
+                                    )
+                                }
+                            }
+                            is ChatEvent.Completed -> {
+                                replyText = event.text
+                                replyReasoning = event.reasoning ?: replyReasoning
+                                if (event.toolCalls.isNotEmpty()) {
+                                    replyToolCalls = event.toolCalls
+                                }
+                                _state.update {
+                                    it.copy(
+                                        activeToolName = null,
+                                        assistantReasoning = replyReasoning,
+                                        toolCalls = replyToolCalls,
+                                    )
+                                }
+                            }
+                            is ChatEvent.Failed -> {
+                                llmError = event.error
+                                if (!event.reasoning.isNullOrBlank()) replyReasoning = event.reasoning
+                                if (event.toolCalls.isNotEmpty()) replyToolCalls = event.toolCalls
+                                _state.update {
+                                    it.copy(
+                                        activeToolName = null,
+                                        assistantReasoning = replyReasoning,
+                                        toolCalls = replyToolCalls,
+                                    )
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                    }
                 }
 
                 if (!isCurrentTurn(turnId)) return@launch
