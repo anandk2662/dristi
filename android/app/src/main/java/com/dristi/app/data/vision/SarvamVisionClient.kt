@@ -60,10 +60,17 @@ class SarvamVisionClient(
         prompt: String,
         model: String,
     ): String {
+        val resolvedModel = model.trim().ifBlank { VisionModel.GEMMA4.modelId }
+        val isReasoningByDefault = resolvedModel == VisionModel.GLM5_FLASH.modelId
         val body = buildJsonObject {
-            put("model", model.trim().ifBlank { VisionModel.GEMMA4.modelId })
-            put("max_tokens", MAX_TOKENS)
+            put("model", resolvedModel)
+            put("max_tokens", if (isReasoningByDefault) REASONING_MAX_TOKENS else MAX_TOKENS)
             put("temperature", TEMPERATURE)
+            if (isReasoningByDefault) {
+                // glm5.3-flash defaults to reasoning_effort="high", which can consume all max_tokens
+                // and leave message.content null. Keep it low so visual answers return reliably.
+                put("reasoning_effort", "low")
+            }
             put(
                 "messages",
                 buildJsonArray {
@@ -167,14 +174,18 @@ class SarvamVisionClient(
                 val reqId = response.header("x-request-id") ?: response.header("request-id")
 
                 if (!response.isSuccessful) {
-                    Log.w(TAG, "Vision HTTP ${response.code} model=${model.modelId} reqId=$reqId")
+                    val detail = extractErrorMessage(rawBody)?.take(180)
+                    Log.w(TAG, "Vision HTTP ${response.code} model=${model.modelId} reqId=$reqId detail=$detail")
                     return@withContext AppResult.Failure(mapHttpError(response.code, rawBody, reqId))
                 }
 
                 val answer = parseAnswer(rawBody)
-                    ?: return@withContext AppResult.Failure(
-                        AppError.MalformedResponse("Empty response from ${model.modelId}"),
-                    )
+                    ?: run {
+                        Log.w(TAG, "Vision empty content model=${model.modelId} reqId=$reqId")
+                        return@withContext AppResult.Failure(
+                            AppError.MalformedResponse("Empty response from ${model.modelId}"),
+                        )
+                    }
 
                 AppResult.Success(
                     VisionReply(
@@ -199,12 +210,21 @@ class SarvamVisionClient(
         val first = choices.firstOrNull()?.jsonObject ?: return@runCatching null
         val message = first["message"]?.jsonObject ?: return@runCatching null
         val contentElement = message["content"] ?: return@runCatching null
-        contentElement.jsonPrimitive.contentOrNull?.takeIf { it.isNotBlank() }
+        val direct = runCatching { contentElement.jsonPrimitive.contentOrNull }.getOrNull()
+        if (!direct.isNullOrBlank()) return@runCatching direct
+        // Handle structured content arrays defensively.
+        val arrayText = runCatching {
+            contentElement.jsonArray.mapNotNull { part ->
+                part.jsonObject["text"]?.jsonPrimitive?.contentOrNull
+            }.joinToString("\n")
+        }.getOrNull()
+        arrayText?.takeIf { it.isNotBlank() }
     }.getOrNull()
 
     companion object {
         private const val TAG = "SarvamVisionClient"
         private const val MAX_TOKENS = 300
+        private const val REASONING_MAX_TOKENS = 1024
         private const val TEMPERATURE = 0.3
         private const val MAX_DATA_URL_CHARS = 5_500_000
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

@@ -394,6 +394,9 @@ class LivelyViewModel(
         if (mode != LivelyMediaMode.SCREEN) {
             screenCaptureManager.stop()
         }
+        if (mode != LivelyMediaMode.PHOTO) {
+            selectedPhotoFrame = null
+        }
         val isCamera = mode == LivelyMediaMode.CAMERA
         _uiState.update {
             it.copy(
@@ -481,7 +484,7 @@ class LivelyViewModel(
                     it.copy(
                         mediaMode = LivelyMediaMode.PHOTO,
                         videoEnabled = false,
-                        selectedPhotoPreview = encoded.thumbnail,
+                        selectedPhotoPreview = encoded.preview,
                         lastCapturedThumbnail = encoded.thumbnail,
                         visionError = null,
                     )
