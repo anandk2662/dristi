@@ -98,6 +98,8 @@ fun DocumentsScreen(
     onClassifyDocument: (id: String, categoriesCsv: String) -> Unit = { _, _ -> },
     onSplitDocument: (id: String, categoriesCsv: String) -> Unit = { _, _ -> },
     onTranslateDocument: (id: String, targetLanguageCode: String) -> Unit = { _, _ -> },
+    onDubDocument: (id: String, targetLanguageCode: String) -> Unit = { _, _ -> },
+    onClearDubResult: () -> Unit = {},
     parseExtractedFields: (String) -> List<ExtractedFieldSummary> = { emptyList() },
     parseClassifyResult: (String) -> ClassifyResultSummary? = { null },
     parseSplitResult: (String) -> List<SplitSegmentSummary> = { emptyList() },
@@ -218,6 +220,23 @@ fun DocumentsScreen(
                     ErrorBanner(message = err, onClick = onClearError)
                 }
             }
+            uiState.dubResultMessage?.let { msg ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .clickable { onClearDubResult() },
+                ) {
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
 
             if (uiState.documents.isEmpty()) {
                 Column(
@@ -273,6 +292,7 @@ fun DocumentsScreen(
             isClassifying = uiState.isClassifying,
             isSplitting = uiState.isSplitting,
             isTranslating = uiState.isTranslating,
+            isDubbing = uiState.isDubbing,
             parseExtractedFields = parseExtractedFields,
             parseClassifyResult = parseClassifyResult,
             parseSplitResult = parseSplitResult,
@@ -287,6 +307,9 @@ fun DocumentsScreen(
             },
             onTranslateDocument = { targetLang ->
                 onTranslateDocument(doc.id, targetLang)
+            },
+            onDubDocument = { targetLang ->
+                onDubDocument(doc.id, targetLang)
             },
             onCopyText = { label, text ->
                 copyToClipboard(context, label, text)
@@ -457,6 +480,7 @@ private fun DocumentDetailDialog(
     isClassifying: Boolean,
     isSplitting: Boolean,
     isTranslating: Boolean,
+    isDubbing: Boolean,
     parseExtractedFields: (String) -> List<ExtractedFieldSummary>,
     parseClassifyResult: (String) -> ClassifyResultSummary?,
     parseSplitResult: (String) -> List<SplitSegmentSummary>,
@@ -464,6 +488,7 @@ private fun DocumentDetailDialog(
     onClassifyDocument: (categoriesCsv: String) -> Unit,
     onSplitDocument: (categoriesCsv: String) -> Unit,
     onTranslateDocument: (targetLanguageCode: String) -> Unit,
+    onDubDocument: (targetLanguageCode: String) -> Unit,
     onCopyText: (label: String, text: String) -> Unit,
     onShareText: (String) -> Unit,
     onAskInChat: () -> Unit,
@@ -843,6 +868,28 @@ private fun DocumentDetailDialog(
                                         }
                                     }
                                 }
+                            }
+                        }
+                        if (doc.mimeType.startsWith("audio/", ignoreCase = true) ||
+                            doc.mimeType.startsWith("video/", ignoreCase = true)
+                        ) {
+                            HorizontalDivider()
+                            OutlinedButton(
+                                enabled = !isDubbing,
+                                onClick = { onDubDocument(targetLang) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                if (isDubbing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                }
+                                Text(
+                                    if (isDubbing) "Dubbing…"
+                                    else stringResource(R.string.documents_dub_action),
+                                )
                             }
                         }
                     }

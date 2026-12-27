@@ -103,7 +103,21 @@ fun LivelySettingsScreen(
     var showDetectionEngineDialog by remember { mutableStateOf(false) }
     var showCropModeDialog by remember { mutableStateOf(false) }
 
-    val availableSpeakers = SarvamVoiceConfig.speakersForModel(uiState.ttsModel)
+    val availableSpeakers = remember(uiState.ttsModel, uiState.clonedVoiceId) {
+        val base = SarvamVoiceConfig.speakersForModel(uiState.ttsModel)
+        if (uiState.clonedVoiceId.isNotBlank()) {
+            listOf(
+                SarvamVoiceConfig.TtsSpeakerOption(
+                    id = SarvamVoiceConfig.MY_VOICE_SPEAKER_ID,
+                    displayName = "My voice (Clone)",
+                    gender = "custom",
+                    languageHint = uiState.languageCode,
+                ),
+            ) + base
+        } else {
+            base
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose { onStopPreview() }

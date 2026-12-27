@@ -67,6 +67,7 @@ class VoiceSessionManager(
     private val onQuotaExhausted: suspend () -> Unit = {},
     private val voiceSettingsResolver: VoiceSettingsResolver? = null,
     private val mayuraTranslator: com.dristi.app.domain.translate.TranslationProvider? = null,
+    private val voiceCloneSynthesizer: (suspend (apiKey: String, text: String, languageCode: String, voiceId: String) -> AppResult<ByteArray>)? = null,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val externalScope: CoroutineScope? = null,
 ) : VoiceController {
@@ -860,7 +861,11 @@ class VoiceSessionManager(
                 )
                 val ttsOptions = TtsVoiceOptions(
                     model = settingsNow.ttsModel,
-                    speaker = effectiveSpeaker,
+                    speaker = if (effectiveSpeaker == SarvamVoiceConfig.MY_VOICE_SPEAKER_ID) {
+                        SarvamVoiceConfig.defaultSpeakerForModel(settingsNow.ttsModel)
+                    } else {
+                        effectiveSpeaker
+                    },
                     sampleRate = SarvamVoiceConfig.TTS_SAMPLE_RATE,
                     pace = settingsNow.ttsPace,
                     pitch = settingsNow.ttsPitch,
@@ -868,12 +873,45 @@ class VoiceSessionManager(
                     temperature = settingsNow.ttsTemperature,
                 )
 
-                val playbackOutcome = speakWithStreamingFallback(
-                    turnId = turnId,
-                    spokenText = spokenText,
-                    ttsLanguage = ttsLanguage,
-                    ttsOptions = ttsOptions,
-                ) ?: return@launch
+                val playbackOutcome = if (
+                    effectiveSpeaker == SarvamVoiceConfig.MY_VOICE_SPEAKER_ID &&
+                    settingsNow.clonedVoiceId.isNotBlank() &&
+                    voiceCloneSynthesizer != null
+                ) {
+                    val clonedRes = runCatching {
+                        voiceCloneSynthesizer.invoke(
+                            currentApiKey,
+                            spokenText,
+                            ttsLanguage,
+                            settingsNow.clonedVoiceId,
+                        )
+                    }.getOrNull()
+                    val clonedBytes = (clonedRes as? AppResult.Success)?.value
+                        ?.let { com.dristi.app.data.voice.VoiceCloneClient.stripWavHeaderIfPresent(it) }
+                    if (clonedBytes != null && clonedBytes.isNotEmpty() && isCurrentTurn(turnId)) {
+                        onUsageTtsChars(spokenText.length)
+                        audioPlayer.playPcm(
+                            pcmBytes = clonedBytes,
+                            sampleRate = SarvamVoiceConfig.TTS_SAMPLE_RATE,
+                            onInterrupted = { Log.d(TAG, "Audio focus lost during cloned-voice playback") },
+                        )
+                    } else {
+                        Log.w(TAG, "Cloned voice synthesis unavailable; falling back to Bulbul TTS")
+                        speakWithStreamingFallback(
+                            turnId = turnId,
+                            spokenText = spokenText,
+                            ttsLanguage = ttsLanguage,
+                            ttsOptions = ttsOptions,
+                        ) ?: return@launch
+                    }
+                } else {
+                    speakWithStreamingFallback(
+                        turnId = turnId,
+                        spokenText = spokenText,
+                        ttsLanguage = ttsLanguage,
+                        ttsOptions = ttsOptions,
+                    ) ?: return@launch
+                }
 
                 if (!isCurrentTurn(turnId)) return@launch
 

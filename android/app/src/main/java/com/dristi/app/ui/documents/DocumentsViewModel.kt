@@ -36,6 +36,8 @@ data class DocumentsUiState(
     val isClassifying: Boolean = false,
     val isSplitting: Boolean = false,
     val isTranslating: Boolean = false,
+    val isDubbing: Boolean = false,
+    val dubResultMessage: String? = null,
     val error: String? = null,
 )
 
@@ -43,6 +45,8 @@ class DocumentsViewModel(
     private val documentRepository: DocumentRepository,
     private val documentPreprocessor: DocumentPreprocessor,
     private val translationProvider: com.dristi.app.domain.translate.TranslationProvider? = null,
+    private val dubbingClient: com.dristi.app.domain.content.DubbingClient? = null,
+    private val dubOutputDir: java.io.File? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DocumentsUiState())
@@ -239,6 +243,71 @@ class DocumentsViewModel(
         }
     }
 
+    fun ingestSharedMedia(uri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isUploading = true, error = null) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val prepared = documentPreprocessor.prepareFromUri(uri)
+                    documentRepository.registerSharedMedia(
+                        title = prepared.title,
+                        file = prepared.file,
+                        mimeType = prepared.mimeType,
+                        languageOverride = _uiState.value.selectedLanguage,
+                    )
+                }
+            }
+            result.onFailure { err ->
+                _uiState.update { it.copy(error = err.message ?: "Failed to import shared media") }
+            }
+            result.onSuccess { doc ->
+                _uiState.update {
+                    it.copy(dubResultMessage = "Imported \"${doc.title}\" — open it and tap Dub to…")
+                }
+            }
+            _uiState.update { it.copy(isUploading = false) }
+        }
+    }
+
+    fun dubDocument(id: String, targetLanguageCode: String) {
+        val client = dubbingClient ?: run {
+            _uiState.update { it.copy(error = "Content Studio dubbing client unavailable") }
+            return
+        }
+        if (_uiState.value.isDubbing) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDubbing = true, error = null, dubResultMessage = null) }
+            val result = withContext(Dispatchers.IO) {
+                documentRepository.dubDocument(
+                    id = id,
+                    targetLanguageCode = targetLanguageCode,
+                    dubbingClient = client,
+                    outputDir = dubOutputDir,
+                )
+            }
+            when (result) {
+                is AppResult.Success -> {
+                    val info = result.value
+                    val note = info.savedFilePath?.let { "Saved: $it" }
+                        ?: "Download URL: ${info.downloadUrl}"
+                    _uiState.update {
+                        it.copy(
+                            isDubbing = false,
+                            dubResultMessage = "Dubbed (${info.targetLanguage}) · $note",
+                        )
+                    }
+                }
+                is AppResult.Failure -> _uiState.update {
+                    it.copy(isDubbing = false, error = friendlyError(result.error))
+                }
+            }
+        }
+    }
+
+    fun clearDubResultMessage() {
+        _uiState.update { it.copy(dubResultMessage = null) }
+    }
+
     fun parseExtractedFields(rawJson: String): List<ExtractedFieldSummary> =
         documentRepository.parseExtractedFields(rawJson)
 
@@ -266,6 +335,8 @@ class DocumentsViewModel(
         private val documentRepository: DocumentRepository,
         private val documentPreprocessor: DocumentPreprocessor,
         private val translationProvider: com.dristi.app.domain.translate.TranslationProvider? = null,
+        private val dubbingClient: com.dristi.app.domain.content.DubbingClient? = null,
+        private val dubOutputDir: java.io.File? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -273,6 +344,8 @@ class DocumentsViewModel(
                 documentRepository = documentRepository,
                 documentPreprocessor = documentPreprocessor,
                 translationProvider = translationProvider,
+                dubbingClient = dubbingClient,
+                dubOutputDir = dubOutputDir,
             ) as T
     }
 }

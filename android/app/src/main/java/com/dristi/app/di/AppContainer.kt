@@ -256,10 +256,18 @@ class AppContainer(context: Context) {
                 GetDocumentTool(documentRepository),
                 ExtractDocumentTool(documentRepository),
                 com.dristi.app.platform.tools.TranslateDocumentTool(documentRepository),
-                // Phase F: Translation
+                // Phase F: Translation & Content Studio
                 com.dristi.app.platform.tools.TranslateTextTool(
                     translationProvider = translationProvider,
                     apiKeyProvider = { settingsRepository.apiKey.first() },
+                ),
+                com.dristi.app.platform.tools.DubMediaTool(
+                    dubbingClient = contentStudioClient,
+                    documentRepository = documentRepository,
+                    apiKeyProvider = { settingsRepository.apiKey.first() },
+                    outputDirProvider = {
+                        java.io.File(appContext.filesDir, "dubbed").apply { mkdirs() }
+                    },
                 ),
                 // Phase C: Clock & Reminders
                 CreateReminderTool(noteRepository, reminderScheduler, taskRepository),
@@ -314,6 +322,14 @@ class AppContainer(context: Context) {
             mayuraClient = mayuraClient,
             sarvamTranslateClient = sarvamTranslateClient,
         )
+    }
+
+    val contentStudioClient: com.dristi.app.data.content.ContentStudioClient by lazy {
+        com.dristi.app.data.content.ContentStudioClient()
+    }
+
+    val voiceCloneClient: com.dristi.app.data.voice.VoiceCloneClient by lazy {
+        com.dristi.app.data.voice.VoiceCloneClient()
     }
 
     val intentRouter: IntentRouter by lazy {
@@ -470,6 +486,14 @@ class AppContainer(context: Context) {
             onQuotaExhausted = { usageStatsStore.markCreditsExhausted(true) },
             voiceSettingsResolver = voiceSettingsResolver,
             mayuraTranslator = mayuraClient,
+            voiceCloneSynthesizer = { apiKey, text, lang, voiceId ->
+                voiceCloneClient.cloneSynthesize(
+                    apiKey = apiKey,
+                    text = text,
+                    languageCode = lang,
+                    voiceId = voiceId,
+                )
+            },
         )
     }
 

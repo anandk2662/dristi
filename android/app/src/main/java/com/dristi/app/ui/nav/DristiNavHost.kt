@@ -103,6 +103,8 @@ fun DristiNavHost(
     onConsumeNoteDeepLink: () -> Unit = {},
     deepLinkOpenLively: Boolean = false,
     onConsumeLivelyDeepLink: () -> Unit = {},
+    deepLinkSharedMediaUri: Uri? = null,
+    onConsumeSharedMediaUri: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val context = LocalContext.current
@@ -111,6 +113,7 @@ fun DristiNavHost(
     var pendingOpenTask by remember { mutableStateOf<Pair<String, TaskType>?>(null) }
     var pendingOpenNoteId by remember { mutableStateOf<String?>(null) }
     var pendingAttachDocId by remember { mutableStateOf<String?>(null) }
+    var pendingSharedMediaUri by remember { mutableStateOf<Uri?>(null) }
 
     LaunchedEffect(deepLinkTaskId, deepLinkTaskType) {
         if (!deepLinkTaskId.isNullOrBlank()) {
@@ -138,6 +141,16 @@ fun DristiNavHost(
                 launchSingleTop = true
             }
             onConsumeLivelyDeepLink()
+        }
+    }
+
+    LaunchedEffect(deepLinkSharedMediaUri) {
+        if (deepLinkSharedMediaUri != null) {
+            pendingSharedMediaUri = deepLinkSharedMediaUri
+            navController.navigate(DristiRoute.Documents.route) {
+                launchSingleTop = true
+            }
+            onConsumeSharedMediaUri()
         }
     }
 
@@ -310,9 +323,18 @@ fun DristiNavHost(
                     documentRepository = container.documentRepository,
                     documentPreprocessor = container.documentPreprocessor,
                     translationProvider = container.translationProvider,
+                    dubbingClient = container.contentStudioClient,
+                    dubOutputDir = java.io.File(context.applicationContext.filesDir, "dubbed"),
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            LaunchedEffect(pendingSharedMediaUri) {
+                val uri = pendingSharedMediaUri
+                if (uri != null) {
+                    viewModel.ingestSharedMedia(uri)
+                    pendingSharedMediaUri = null
+                }
+            }
             DocumentsScreen(
                 uiState = uiState,
                 onUploadDocument = viewModel::uploadDocument,
@@ -323,6 +345,8 @@ fun DristiNavHost(
                 onClassifyDocument = viewModel::classifyDocument,
                 onSplitDocument = viewModel::splitDocument,
                 onTranslateDocument = viewModel::translateDocument,
+                onDubDocument = viewModel::dubDocument,
+                onClearDubResult = viewModel::clearDubResultMessage,
                 parseExtractedFields = viewModel::parseExtractedFields,
                 parseClassifyResult = viewModel::parseClassifyResult,
                 parseSplitResult = viewModel::parseSplitResult,
@@ -482,6 +506,8 @@ fun DristiNavHost(
                     settingsRepository = container.settingsRepository,
                     connectionTester = container.apiConnectionTester,
                     usageStatsStore = container.usageStatsStore,
+                    voiceCloneClient = container.voiceCloneClient,
+                    audioRecorder = container.audioRecorder,
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -506,6 +532,9 @@ fun DristiNavHost(
                 onResetUsageStats = viewModel::resetUsageStats,
                 onTogglePrismRouter = viewModel::setPrismRouterEnabled,
                 onToggleMayuraDisplayText = viewModel::setMayuraDisplayText,
+                onStartVoiceCloneRecording = viewModel::startVoiceSampleRecording,
+                onStopAndCloneVoice = viewModel::stopAndCloneVoice,
+                onClearClonedVoice = viewModel::clearClonedVoice,
             )
         }
     }

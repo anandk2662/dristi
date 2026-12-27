@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 data class LivelySettingsUiState(
     val ttsModel: String = SarvamVoiceConfig.TTS_MODEL_V4_FLASH,
     val ttsSpeaker: String = SarvamVoiceConfig.DEFAULT_TTS_SPEAKER,
+    val clonedVoiceId: String = "",
     val voiceLlmModel: String = SarvamVoiceConfig.VOICE_LLM_MODEL,
     val videoModel: String = "",
     val languageCode: String = SettingsRepository.DEFAULT_LANGUAGE,
@@ -59,6 +60,7 @@ class LivelySettingsViewModel(
                     it.copy(
                         ttsModel = voice.ttsModel,
                         ttsSpeaker = voice.ttsSpeaker,
+                        clonedVoiceId = voice.clonedVoiceId,
                         voiceLlmModel = voice.voiceModel,
                         videoModel = voice.videoModel,
                         languageCode = voice.languageCode,

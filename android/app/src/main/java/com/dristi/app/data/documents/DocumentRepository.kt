@@ -281,6 +281,70 @@ class DocumentRepository(
         return AppResult.Success(updated)
     }
 
+    /**
+     * Registers a shared audio or video file in Documents without submitting a Document AI parse job.
+     */
+    suspend fun registerSharedMedia(
+        title: String,
+        file: File,
+        mimeType: String,
+        languageOverride: String? = null,
+    ): DocumentEntity {
+        val now = clock()
+        val id = UUID.randomUUID().toString()
+        val language = DocumentAiCatalog.normalizeDocLanguage(
+            languageOverride?.takeIf { it.isNotBlank() } ?: languageProvider(),
+        )
+        val entry = DocumentEntity(
+            id = id,
+            title = title.trim().ifBlank { file.name },
+            mimeType = mimeType,
+            source = DocumentSource.PICKER.name,
+            localPath = file.absolutePath,
+            languageCode = language,
+            outputFormat = DocumentParseFormat.MD.wireValue,
+            status = DocumentStatus.DONE.name,
+            markdown = null,
+            createdAt = now,
+            updatedAt = now,
+        )
+        dao.upsert(entry)
+        return entry
+    }
+
+    /**
+     * Dubs a stored media document via Sarvam Content Studio and returns the resulting job & download URL.
+     */
+    suspend fun dubDocument(
+        id: String,
+        targetLanguageCode: String,
+        dubbingClient: com.dristi.app.domain.content.DubbingClient,
+        outputDir: File? = null,
+    ): AppResult<com.dristi.app.domain.content.DubJobResult> {
+        val entity = dao.getById(id)
+            ?: return AppResult.Failure(AppError.NotFound("Document '$id' not found"))
+        val file = existingFileOrError(entity)
+            ?: return AppResult.Failure(AppError.NotFound("Source media file missing"))
+        val apiKey = apiKeyProvider().trim()
+        if (apiKey.isEmpty()) return AppResult.Failure(AppError.MissingKey)
+        val bytes = runCatching { file.readBytes() }.getOrElse {
+            return AppResult.Failure(AppError.BadRequest("Unable to read media file"))
+        }
+        val destFile = outputDir?.let { dir ->
+            val ext = file.extension.ifBlank { "mp4" }
+            File(dir, "${file.nameWithoutExtension}_dub_${targetLanguageCode.replace("-", "_")}.$ext")
+        }
+        return dubbingClient.dubMedia(
+            apiKey = apiKey,
+            fileName = file.name,
+            bytes = bytes,
+            mimeType = entity.mimeType,
+            sourceLanguageCode = entity.languageCode,
+            targetLanguageCode = targetLanguageCode,
+            destinationFile = destFile,
+        )
+    }
+
     private fun existingFileOrError(entity: DocumentEntity): File? {
         val path = entity.localPath ?: return null
         return File(path).takeIf { it.exists() && it.length() > 0L }

@@ -1,6 +1,8 @@
 package com.dristi.app
 
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -21,6 +23,7 @@ class MainActivity : ComponentActivity() {
     private var deepLinkTask by mutableStateOf<Pair<String, TaskType>?>(null)
     private var deepLinkNoteId by mutableStateOf<String?>(null)
     private var deepLinkLively by mutableStateOf(false)
+    private var deepLinkSharedMediaUri by mutableStateOf<Uri?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -28,6 +31,7 @@ class MainActivity : ComponentActivity() {
         deepLinkTask = parseTaskDeepLink(intent)
         deepLinkNoteId = parseNoteDeepLink(intent)
         deepLinkLively = parseLivelyDeepLink(intent)
+        deepLinkSharedMediaUri = parseSharedMediaUri(intent)
         setContent {
             var themeMode by rememberSaveable { mutableStateOf(ThemeMode.DARK) }
             DristiTheme(themeMode = themeMode) {
@@ -41,6 +45,8 @@ class MainActivity : ComponentActivity() {
                     onConsumeNoteDeepLink = { deepLinkNoteId = null },
                     deepLinkOpenLively = deepLinkLively,
                     onConsumeLivelyDeepLink = { deepLinkLively = false },
+                    deepLinkSharedMediaUri = deepLinkSharedMediaUri,
+                    onConsumeSharedMediaUri = { deepLinkSharedMediaUri = null },
                 )
             }
         }
@@ -52,6 +58,7 @@ class MainActivity : ComponentActivity() {
         parseTaskDeepLink(intent)?.let { deepLinkTask = it }
         parseNoteDeepLink(intent)?.let { deepLinkNoteId = it }
         if (parseLivelyDeepLink(intent)) deepLinkLively = true
+        parseSharedMediaUri(intent)?.let { deepLinkSharedMediaUri = it }
     }
 
     private fun parseTaskDeepLink(intent: Intent?): Pair<String, TaskType>? {
@@ -68,4 +75,18 @@ class MainActivity : ComponentActivity() {
 
     private fun parseLivelyDeepLink(intent: Intent?): Boolean =
         intent?.getBooleanExtra(LivelyVoiceService.EXTRA_OPEN_LIVELY, false) == true
+
+    private fun parseSharedMediaUri(intent: Intent?): Uri? {
+        if (intent?.action != Intent.ACTION_SEND) return null
+        val type = intent.type.orEmpty()
+        if (!type.startsWith("audio/", ignoreCase = true) && !type.startsWith("video/", ignoreCase = true)) {
+            return null
+        }
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+    }
 }
