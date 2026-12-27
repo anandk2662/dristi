@@ -75,8 +75,11 @@ class DocumentPreprocessor(
         val resolver = context.applicationContext.contentResolver
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
-        val srcW = boundsOpts.outWidth.coerceAtLeast(1)
-        val srcH = boundsOpts.outHeight.coerceAtLeast(1)
+        if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) {
+            error("Unable to decode image bounds")
+        }
+        val srcW = boundsOpts.outWidth
+        val srcH = boundsOpts.outHeight
         var sampleSize = 1
         while (maxOf(srcW, srcH) / sampleSize > MAX_LONG_EDGE_PX * 2) {
             sampleSize *= 2

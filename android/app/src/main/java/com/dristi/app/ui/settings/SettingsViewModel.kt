@@ -179,11 +179,7 @@ class SettingsViewModel(
                     manager.primaryClip?.getItemAt(0)?.text?.toString()
                 }.getOrNull()
                 if (currentText == key) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        runCatching { manager.clearPrimaryClip() }
-                    } else {
-                        runCatching { manager.setPrimaryClip(ClipData.newPlainText("", "")) }
-                    }
+                    runCatching { manager.clearPrimaryClip() }
                 }
             }
         }

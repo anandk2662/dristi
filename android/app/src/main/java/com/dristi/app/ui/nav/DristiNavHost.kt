@@ -51,16 +51,15 @@ sealed class DristiRoute(val route: String) {
     data object Chat : DristiRoute("chat")
     data object Permissions : DristiRoute("permissions")
     data object ScheduledTasks : DristiRoute("scheduled_tasks")
-    data object Lively : DristiRoute("lively?conversationId={conversationId}&startCamera={startCamera}") {
+    data object Lively : DristiRoute("lively?conversationId={conversationId}") {
         const val BASE_ROUTE = "lively"
         const val ARG_CONVERSATION_ID = "conversationId"
-        const val ARG_START_CAMERA = "startCamera"
-        fun createRoute(conversationId: String? = null, startWithCamera: Boolean = false): String {
-            val params = buildList {
-                if (!conversationId.isNullOrBlank()) add("$ARG_CONVERSATION_ID=${Uri.encode(conversationId)}")
-                if (startWithCamera) add("$ARG_START_CAMERA=true")
+        fun createRoute(conversationId: String? = null): String {
+            return if (conversationId.isNullOrBlank()) {
+                BASE_ROUTE
+            } else {
+                "$BASE_ROUTE?$ARG_CONVERSATION_ID=${Uri.encode(conversationId)}"
             }
-            return if (params.isEmpty()) BASE_ROUTE else "$BASE_ROUTE?${params.joinToString("&")}"
         }
     }
     data object LivelySettings : DristiRoute("lively_settings")
@@ -211,10 +210,7 @@ fun DristiNavHost(
                 onOpenScheduledTasks = { navController.safeNavigate(DristiRoute.ScheduledTasks.route) },
                 onOpenLively = { navController.safeNavigate(DristiRoute.Lively.createRoute(null)) },
                 onContinueInLively = { id ->
-                    navController.safeNavigate(DristiRoute.Lively.createRoute(id, startWithCamera = false))
-                },
-                onOpenLivelyCamera = { id ->
-                    navController.safeNavigate(DristiRoute.Lively.createRoute(id, startWithCamera = true))
+                    navController.safeNavigate(DristiRoute.Lively.createRoute(id))
                 },
                 onOpenNotes = { navController.safeNavigate(DristiRoute.Notes.route) },
                 onOpenDocuments = { navController.safeNavigate(DristiRoute.Documents.route) },
@@ -315,8 +311,6 @@ fun DristiNavHost(
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             DocumentsScreen(
                 uiState = uiState,
-                onSelectLanguage = viewModel::selectLanguage,
-                onSelectParseFormat = viewModel::selectParseFormat,
                 onUploadDocument = viewModel::uploadDocument,
                 onScanBitmap = viewModel::scanDocumentBitmap,
                 onRetryDocument = viewModel::retryDocument,
@@ -366,14 +360,9 @@ fun DristiNavHost(
                     nullable = true
                     defaultValue = null
                 },
-                navArgument(DristiRoute.Lively.ARG_START_CAMERA) {
-                    type = NavType.BoolType
-                    defaultValue = false
-                },
             ),
         ) { backStackEntry ->
             val conversationId = backStackEntry.arguments?.getString(DristiRoute.Lively.ARG_CONVERSATION_ID)
-            val startCamera = backStackEntry.arguments?.getBoolean(DristiRoute.Lively.ARG_START_CAMERA) == true
             val viewModel: LivelyViewModel = viewModel(
                 factory = LivelyViewModel.Factory(
                     context = context,
@@ -382,8 +371,8 @@ fun DristiNavHost(
                     voiceSessionManager = container.voiceSessionManager,
                     localPreviewPlayer = container.localVoicePreviewPlayer,
                     visionClient = container.sarvamVisionClient,
+                    screenCaptureManager = container.screenCaptureManager,
                     initialConversationId = conversationId,
-                    initialStartWithCamera = startCamera,
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()

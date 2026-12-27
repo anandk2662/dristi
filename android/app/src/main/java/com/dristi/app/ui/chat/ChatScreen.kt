@@ -141,7 +141,6 @@ fun ChatScreen(
     onOpenScheduledTasks: () -> Unit,
     onOpenLively: () -> Unit,
     onContinueInLively: (String?) -> Unit = { onOpenLively() },
-    onOpenLivelyCamera: (String?) -> Unit = { onOpenLively() },
     onOpenNotes: () -> Unit = {},
     onOpenDocuments: () -> Unit = {},
     onOpenSettings: () -> Unit,
@@ -560,7 +559,6 @@ fun ChatScreen(
                         onValueChange = onInputChange,
                         onAttachClick = { showAttachSheet = true },
                         onLivelyClick = { onContinueInLively(uiState.conversationId) },
-                    onLivelyCameraClick = { onOpenLivelyCamera(uiState.conversationId) },
                         onMicClick = handleMicClick,
                         onSelectSttEngine = onSelectSttEngine,
                         onSendClick = onSendClick,
@@ -1087,7 +1085,6 @@ private fun ChatComposer(
     onValueChange: (String) -> Unit,
     onAttachClick: () -> Unit,
     onLivelyClick: () -> Unit,
-    onLivelyCameraClick: () -> Unit = {},
     onMicClick: () -> Unit,
     onSelectSttEngine: (SttEngine) -> Unit,
     onSendClick: () -> Unit,
@@ -1170,18 +1167,6 @@ private fun ChatComposer(
                     Icon(
                         painter = painterResource(R.drawable.ic_live),
                         contentDescription = stringResource(R.string.chat_continue_in_lively),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-
-                IconButton(
-                    onClick = onLivelyCameraClick,
-                    modifier = Modifier.size(44.dp),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_videocam),
-                        contentDescription = "Camera & voice in Lively",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(22.dp),
                     )

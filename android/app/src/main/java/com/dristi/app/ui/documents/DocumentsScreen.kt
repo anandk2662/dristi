@@ -36,7 +36,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,7 +47,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
@@ -61,7 +59,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -75,18 +72,15 @@ import com.dristi.app.data.documents.ClassifyResultSummary
 import com.dristi.app.data.documents.DocumentAiCatalog
 import com.dristi.app.data.documents.DocumentEntity
 import com.dristi.app.data.documents.DocumentExtractFormat
-import com.dristi.app.data.documents.DocumentParseFormat
 import com.dristi.app.data.documents.DocumentStatus
 import com.dristi.app.data.documents.ExtractedFieldSummary
 import com.dristi.app.data.documents.SplitSegmentSummary
 import com.dristi.app.ui.components.ConfirmDialog
 import com.dristi.app.ui.components.ErrorBanner
-import com.dristi.app.ui.components.MarkdownText
 import com.dristi.app.ui.theme.DristiRadii
 import java.util.Locale
 
 private enum class DocDetailTab(val label: String) {
-    PARSE("Parse"),
     EXTRACT("Extract"),
     CLASSIFY("Classify"),
     SPLIT("Split"),
@@ -95,8 +89,6 @@ private enum class DocDetailTab(val label: String) {
 @Composable
 fun DocumentsScreen(
     uiState: DocumentsUiState,
-    onSelectLanguage: (String) -> Unit = {},
-    onSelectParseFormat: (DocumentParseFormat) -> Unit = {},
     onUploadDocument: (Uri) -> Unit,
     onScanBitmap: (Bitmap) -> Unit = {},
     onRetryDocument: (String) -> Unit,
@@ -114,7 +106,6 @@ fun DocumentsScreen(
     val context = LocalContext.current
     var detailDocId by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<DocumentEntity?>(null) }
-    var showLanguageDialog by remember { mutableStateOf(false) }
 
     val detailDoc = remember(detailDocId, uiState.documents) {
         uiState.documents.find { it.id == detailDocId }
@@ -161,7 +152,7 @@ fun DocumentsScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "Sarvam Vision · Parse · Extract · Classify · Split",
+                        text = "Sarvam Vision · Extract · Classify · Split",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -220,62 +211,6 @@ fun DocumentsScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            // Upload configuration bar: 23 Indian languages + Parse output format (md/html/json)
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(DristiRadii.Card),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Upload defaults",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(DristiRadii.Pill),
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(DristiRadii.Pill))
-                                .clickable { showLanguageDialog = true },
-                        ) {
-                            Text(
-                                text = "${DocumentAiCatalog.languageLabel(uiState.selectedLanguage)} ▾",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        DocumentParseFormat.entries.forEach { format ->
-                            FilterChip(
-                                selected = uiState.selectedParseFormat == format,
-                                onClick = { onSelectParseFormat(format) },
-                                label = { Text(format.displayLabel) },
-                            )
-                        }
-                    }
-                }
-            }
-
             uiState.error?.let { err ->
                 Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                     ErrorBanner(message = err, onClick = onClearError)
@@ -304,7 +239,7 @@ fun DocumentsScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Upload a PDF, image, TIFF, or DOCX — or tap the camera button to scan a page. Supports 23 languages, Parse, Extract, Classify & Split.",
+                        text = "Upload a PDF, image, TIFF, or DOCX — or tap the camera button to scan a page. Supports Extract, Classify & Split.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -327,56 +262,6 @@ fun DocumentsScreen(
                 }
             }
         }
-    }
-
-    if (showLanguageDialog) {
-        AlertDialog(
-            onDismissRequest = { showLanguageDialog = false },
-            title = { Text("Document language (23 supported)") },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 420.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    DocumentAiCatalog.SUPPORTED_LANGUAGES.forEach { lang ->
-                        val selected = lang.code == uiState.selectedLanguage
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 44.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    onSelectLanguage(lang.code)
-                                    showLanguageDialog = false
-                                }
-                                .padding(horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(
-                                selected = selected,
-                                onClick = {
-                                    onSelectLanguage(lang.code)
-                                    showLanguageDialog = false
-                                },
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "${lang.label} (${lang.code})",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showLanguageDialog = false }) {
-                    Text(stringResource(R.string.action_close))
-                }
-            },
-        )
     }
 
     detailDoc?.let { doc ->
@@ -578,7 +463,7 @@ private fun DocumentDetailDialog(
     onDismiss: () -> Unit,
 ) {
     val status = doc.statusEnum()
-    var activeTab by remember(doc.id) { mutableStateOf(DocDetailTab.PARSE) }
+    var activeTab by remember(doc.id) { mutableStateOf(DocDetailTab.EXTRACT) }
     var selectedPresetId by remember(doc.id) { mutableStateOf(DocumentAiCatalog.SCHEMA_PRESETS.first().id) }
     var schemaText by remember(doc.id) { mutableStateOf(DocumentAiCatalog.SCHEMA_PRESETS.first().schemaJson) }
     var extractFormat by remember(doc.id) { mutableStateOf(DocumentExtractFormat.JSON) }
@@ -601,6 +486,18 @@ private fun DocumentDetailDialog(
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StatusChip(status = status)
+                    MetaBadge(doc.languageCode)
+                    MetaBadge(doc.outputFormat.uppercase(Locale.ROOT))
+                    doc.pageCount?.let { pages ->
+                        MetaBadge(stringResource(R.string.documents_pages_count, pages))
+                    }
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     DocDetailTab.entries.forEach { tab ->
                         FilterChip(
@@ -620,72 +517,17 @@ private fun DocumentDetailDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                when (activeTab) {
-                    DocDetailTab.PARSE -> {
-                        if (!doc.markdown.isNullOrBlank()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    StatusChip(status = status)
-                                    MetaBadge(doc.outputFormat.uppercase(Locale.ROOT))
-                                }
-                                Row {
-                                    IconButton(onClick = { onCopyText(doc.title, doc.markdown) }) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_copy),
-                                            contentDescription = "Copy parsed text",
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                    IconButton(onClick = { onShareText(doc.markdown) }) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Share,
-                                            contentDescription = "Share parsed text",
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
-                            }
-                            if (doc.outputFormat.equals("md", ignoreCase = true)) {
-                                MarkdownText(
-                                    markdown = doc.markdown,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    baseStyle = MaterialTheme.typography.bodyMedium,
-                                )
-                            } else {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                ) {
-                                    Text(
-                                        text = doc.markdown,
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(10.dp),
-                                    )
-                                }
-                            }
-                        } else if (!doc.error.isNullOrBlank()) {
-                            Text(
-                                text = doc.error,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                            OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
-                                Text(stringResource(R.string.action_retry))
-                            }
-                        } else {
-                            Text(
-                                text = "Document is still processing or empty.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                if (status == DocumentStatus.FAILED && !doc.error.isNullOrBlank()) {
+                    Text(
+                        text = doc.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.action_retry))
                     }
-
+                }
+                when (activeTab) {
                     DocDetailTab.EXTRACT -> {
                         Text("Schema presets", style = MaterialTheme.typography.labelMedium)
                         Row(
