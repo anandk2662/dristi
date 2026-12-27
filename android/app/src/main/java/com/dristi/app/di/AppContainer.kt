@@ -15,6 +15,7 @@ import com.dristi.app.data.settings.ApiSettings
 import com.dristi.app.data.settings.SettingsRepository
 import com.dristi.app.data.settings.ToolPermissionStore
 import com.dristi.app.data.settings.UsageStatsStore
+import com.dristi.app.data.vision.SarvamVisionClient
 import com.dristi.app.data.voice.ApiConnectionTester
 import com.dristi.app.data.voice.SarvamSttClient
 import com.dristi.app.data.voice.SarvamTtsClient
@@ -321,6 +322,10 @@ class AppContainer(context: Context) {
 
     val apiConnectionTester: ApiConnectionTester by lazy {
         ApiConnectionTester()
+    }
+
+    val sarvamVisionClient: SarvamVisionClient by lazy {
+        SarvamVisionClient(okHttpClient = voiceOkHttpClient)
     }
 
     val sttClient: SarvamSttClient by lazy {

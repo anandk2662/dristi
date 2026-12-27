@@ -84,6 +84,15 @@ class VoiceSessionManager(
         )
         suspend fun onAssistantReplyFailed(turnId: Long, error: AppError)
         fun currentConversationId(): String? = null
+        /**
+         * Optional multimodal override used when Camera/Screen/Photo mode is active inside Lively.
+         * Returning `null` falls through to the standard text/tool LLM pipeline.
+         */
+        suspend fun tryVisualReply(
+            turnId: Long,
+            text: String,
+            languageCode: String?,
+        ): com.dristi.app.core.error.AppResult<String>? = null
     }
 
     private val ownScope = externalScope ?: CoroutineScope(SupervisorJob() + dispatcher)
@@ -665,8 +674,17 @@ class VoiceSessionManager(
                 var replyToolCalls: List<ToolCallRecord> = emptyList()
                 var llmError: AppError? = null
 
-                withContext(ActiveConversationElement(callbacks.currentConversationId())) {
-                    voiceChatService.send(history).collect { event ->
+                val visualOverride = callbacks.tryVisualReply(turnId, utterance, resolvedSpokenLanguage)
+                if (!isCurrentTurn(turnId)) return@launch
+
+                if (visualOverride != null) {
+                    when (visualOverride) {
+                        is com.dristi.app.core.error.AppResult.Success -> replyText = visualOverride.value
+                        is com.dristi.app.core.error.AppResult.Failure -> llmError = visualOverride.error
+                    }
+                } else {
+                    withContext(ActiveConversationElement(callbacks.currentConversationId())) {
+                        voiceChatService.send(history).collect { event ->
                         if (!isCurrentTurn(turnId)) return@collect
                         when (event) {
                             is ChatEvent.Thinking -> {
@@ -727,6 +745,7 @@ class VoiceSessionManager(
                                 }
                             }
                             else -> Unit
+                        }
                         }
                     }
                 }
