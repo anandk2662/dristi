@@ -479,4 +479,154 @@
   filmPlayBtn?.addEventListener("click", playFilmWithSound);
   launchVideo?.addEventListener("play", () => filmOverlayPlay?.classList.add("is-hidden"));
   launchVideo?.addEventListener("ended", () => filmOverlayPlay?.classList.remove("is-hidden"));
+
+  // 12. Cursor Aura (desktop pointer, smooth RAF lerp)
+  const aura = document.getElementById("cursorAura");
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (aura && !reducedMotion && window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
+    let ax = window.innerWidth * 0.5;
+    let ay = window.innerHeight * 0.35;
+    let tx = ax;
+    let ty = ay;
+    let auraVisible = false;
+    window.addEventListener("pointermove", (e) => {
+      if (e.pointerType !== "mouse") return;
+      tx = e.clientX;
+      ty = e.clientY;
+      if (!auraVisible) {
+        auraVisible = true;
+        aura.classList.add("is-active");
+      }
+    }, { passive: true });
+    document.addEventListener("pointerleave", () => {
+      auraVisible = false;
+      aura.classList.remove("is-active");
+    });
+    const tickAura = () => {
+      ax += (tx - ax) * 0.1;
+      ay += (ty - ay) * 0.1;
+      aura.style.left = `${ax}px`;
+      aura.style.top = `${ay}px`;
+      requestAnimationFrame(tickAura);
+    };
+    requestAnimationFrame(tickAura);
+  }
+
+  // 13. Magnetic Buttons (tactile cursor attraction)
+  if (!reducedMotion && window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
+    document.querySelectorAll(".btn-magnetic").forEach((btn) => {
+      btn.addEventListener("pointermove", (e) => {
+        if (e.pointerType !== "mouse") return;
+        const r = btn.getBoundingClientRect();
+        const dx = (e.clientX - (r.left + r.width / 2)) * 0.14;
+        const dy = (e.clientY - (r.top + r.height / 2)) * 0.2;
+        btn.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+      });
+      btn.addEventListener("pointerleave", () => {
+        btn.style.transform = "";
+      });
+    });
+  }
+
+  // 14. Papercraft 3D Tilt Cards (smooth spring reset)
+  if (!reducedMotion && window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
+    document.querySelectorAll(".tilt-card").forEach((card) => {
+      card.addEventListener("pointermove", (e) => {
+        if (e.pointerType !== "mouse") return;
+        const r = card.getBoundingClientRect();
+        const px = (e.clientX - r.left) / r.width;
+        const py = (e.clientY - r.top) / r.height;
+        const rx = ((0.5 - py) * 5.2).toFixed(2);
+        const ry = ((px - 0.5) * 6.0).toFixed(2);
+        card.classList.add("is-tilting");
+        card.style.transform = `perspective(1000px) rotateX(${rx}deg) rotateY(${ry}deg) translateY(-3px)`;
+      });
+      card.addEventListener("pointerleave", () => {
+        card.classList.remove("is-tilting");
+        card.style.transform = "";
+      });
+    });
+  }
+
+  // 15. Animated Hero Counters
+  document.querySelectorAll("[data-count]").forEach((el) => {
+    const target = Number(el.dataset.count || 0);
+    const suffix = el.dataset.suffix || "";
+    if (reducedMotion || target === 0) {
+      el.textContent = `${target}${suffix}`;
+      return;
+    }
+    let started = false;
+    const obs = new IntersectionObserver((entries) => {
+      if (!entries[0]?.isIntersecting || started) return;
+      started = true;
+      const start = performance.now();
+      const dur = 950;
+      const step = (now) => {
+        const p = Math.min(1, (now - start) / dur);
+        const eased = 1 - Math.pow(1 - p, 3);
+        el.textContent = `${Math.round(target * eased)}${suffix}`;
+        if (p < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+      obs.disconnect();
+    });
+    obs.observe(el);
+  });
+
+  // 16. Cycling Mini Phone Demo Preview (Landing Page)
+  const miniChat = document.getElementById("demoMiniChat");
+  const miniLang = document.getElementById("miniScenarioLang");
+  const miniOrb = document.getElementById("miniOrbStatus");
+  if (miniChat) {
+    const scenarios = [
+      {
+        lang: "hi-IN",
+        status: "Prism router · set_alarm · 36 ms",
+        user: "कल सुबह 7 बजे का अलार्म लगा दो",
+        tool: "set_alarm(07:00) → Allowed",
+        ai: "जी, कल सुबह 7:00 बजे का अलार्म सेट हो गया है।",
+      },
+      {
+        lang: "te-IN",
+        status: "gemma4 vision · 142 ms",
+        user: "ఈ బిల్‌లో మొత్తం ఎంత ఉంది?",
+        tool: "doc_extract(total) → ₹1,840",
+        ai: "ఈ ఇన్‌వాయిస్‌లో మొత్తం ₹1,840 ఉంది (GST సహా).",
+      },
+      {
+        lang: "en-IN",
+        status: "saaras:v4 → bulbul:v4-flash",
+        user: "Turn on Do Not Disturb until 9 PM",
+        tool: "set_dnd(enabled=true) → OK",
+        ai: "Done. Do Not Disturb is active and scheduled to clear at 9:00 PM.",
+      },
+    ];
+    let sIdx = 0;
+    const renderScenario = () => {
+      const s = scenarios[sIdx];
+      if (miniLang) miniLang.textContent = s.lang;
+      if (miniOrb) miniOrb.textContent = s.status;
+      miniChat.innerHTML = "";
+      const b1 = document.createElement("div");
+      b1.className = "mini-bubble user";
+      b1.textContent = s.user;
+      miniChat.appendChild(b1);
+      setTimeout(() => {
+        const b2 = document.createElement("div");
+        b2.className = "mini-bubble tool";
+        b2.innerHTML = `<span class="ok-dot"></span><span>${s.tool}</span>`;
+        miniChat.appendChild(b2);
+      }, 420);
+      setTimeout(() => {
+        const b3 = document.createElement("div");
+        b3.className = "mini-bubble ai";
+        b3.textContent = s.ai;
+        miniChat.appendChild(b3);
+      }, 880);
+      sIdx = (sIdx + 1) % scenarios.length;
+    };
+    renderScenario();
+    setInterval(renderScenario, 4600);
+  }
 })();
