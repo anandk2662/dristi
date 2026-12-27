@@ -26,6 +26,7 @@
 </head>
 <body>
   <div class="scroll-progress" id="scrollProgress" aria-hidden="true"></div>
+  <div class="cursor-aura" id="cursorAura" aria-hidden="true"></div>
   <div class="ambient-glow" aria-hidden="true"></div>
   <div class="grid-backdrop" aria-hidden="true"></div>
 
@@ -44,11 +45,12 @@
       </a>
 
       <div class="nav-links" id="navLinks">
+        <a href="demo.html" class="nav-demo-link"><span class="nav-demo-dot" aria-hidden="true"></span>Live Demo</a>
         <a href="#film">Launch Film</a>
+        <a href="#phase-f">v3.7 Suite</a>
         <a href="#pillars">Features</a>
         <a href="#languages">Languages</a>
         <a href="#screenshots">Screens</a>
-        <a href="#how-it-works">How it works</a>
         <a href="#architecture">Architecture</a>
         <a href="#install">Download</a>
         <a
@@ -101,13 +103,14 @@
   </header>
 
   <main id="top">
-    <!-- Hero: Clean balanced split on desktop, crisp centered above-the-fold layout on mobile -->
+    <!-- Hero: Three.js 3D Neural Core + clean balanced split -->
     <section class="hero-band">
+      <canvas id="hero3dCanvas" class="hero3d-canvas" aria-hidden="true"></canvas>
       <div class="hero container">
         <div class="hero-copy reveal">
           <div class="status-pill">
             <span class="pulse-dot" aria-hidden="true"></span>
-            <span>Sarvam AI × Android · BYOK</span>
+            <span>Sarvam AI × Android · v3.7 BYOK</span>
           </div>
 
           <h1 class="hero-title">
@@ -116,33 +119,36 @@
           </h1>
 
           <p class="hero-subtitle">
-            Control your phone with <strong>live voice commands</strong>, set <strong>productive reminders</strong>,
-            run <strong>automatic tasks</strong>, and get <strong>interactive help</strong> — in all Indian languages.
+            Control your phone with <strong>live voice &amp; vision</strong>, set <strong>productive reminders</strong>,
+            run <strong>automatic tasks</strong>, translate &amp; dub media — in all Indian languages.
           </p>
 
           <div class="hero-ctas">
-            <a class="btn btn-primary btn-lg" href="#install">
+            <a class="btn btn-primary btn-lg btn-magnetic" href="demo.html">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M8 5v14l11-7z"></path>
+              </svg>
+              Try Live Demo
+            </a>
+            <a class="btn btn-secondary btn-lg btn-magnetic" href="#install">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"></path>
               </svg>
               Download APK
             </a>
-            <a class="btn btn-secondary btn-lg" href="#screenshots">
-              See app screens
-            </a>
           </div>
 
           <div class="hero-proof">
             <div class="proof-item">
-              <strong>12+ Tools</strong>
-              <span>Device actions</span>
+              <strong data-count="25" data-suffix="+ Tools">25+ Tools</strong>
+              <span>Device &amp; AI</span>
             </div>
             <div class="proof-item">
-              <strong>23 Langs</strong>
+              <strong data-count="23" data-suffix=" Langs">23 Langs</strong>
               <span>Voice &amp; Docs</span>
             </div>
             <div class="proof-item">
-              <strong>0 Servers</strong>
+              <strong data-count="0" data-suffix=" Servers">0 Servers</strong>
               <span>Local BYOK</span>
             </div>
           </div>
@@ -200,6 +206,178 @@
     <!-- Infinite Horizontal Marquee Reel (compact on mobile, pauses on hover) -->
     <section class="marquee-band" aria-label="Live app screenshot reel">
       <div class="marquee-track" id="marqueeRowA"></div>
+    </section>
+
+    <!-- Interactive Web App Demo Spotlight -->
+    <section class="demo-band container">
+      <div class="demo-showcase tilt-card spotlight reveal">
+        <div class="demo-showcase-copy">
+          <span class="eyebrow">Interactive App Demo · Runs in Browser</span>
+          <h2>Test Dristi right now — no install, no API key.</h2>
+          <p>
+            Explore a clickable, locally simulated Android build of Dristi with streaming chat &amp; tool traces,
+            a live reactive voice orb with Vision tabs, Document AI, Notes &amp; Reminders, and the two-layer
+            permission gate.
+          </p>
+          <div class="demo-feature-chips">
+            <span>Chat + JSON Traces</span>
+            <span>Lively Voice Orb</span>
+            <span>Camera / Screen / Photo</span>
+            <span>Document AI</span>
+            <span>Voice Clone UX</span>
+          </div>
+          <div class="demo-showcase-actions">
+            <a class="btn btn-primary btn-lg btn-magnetic" href="demo.html">
+              Open Interactive Demo
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 12h14m-6-6 6 6-6 6"></path>
+              </svg>
+            </a>
+            <a class="btn btn-secondary btn-lg btn-magnetic" href="demo.html#lively">
+              Try Lively Orb
+            </a>
+          </div>
+        </div>
+
+        <div class="demo-phone-mini" aria-hidden="true">
+          <div class="demo-phone-notch"></div>
+          <div class="demo-phone-header">
+            <span>Dristi · Live Preview</span>
+            <span class="pill" id="miniScenarioLang">hi-IN</span>
+          </div>
+          <div class="demo-mini-chat" id="demoMiniChat"></div>
+          <div class="demo-phone-orb-bar">
+            <div class="mini-eq"><span></span><span></span><span></span><span></span><span></span></div>
+            <span id="miniOrbStatus">Prism router ready · 36 ms</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- New in v3.7 · Phase F Suite (animated line-art SVG + papercraft tilt) -->
+    <section id="phase-f" class="section-band">
+      <div class="container">
+        <div class="section-head-split reveal">
+          <div>
+            <span class="eyebrow">New in v3.7 · Phase F Suite</span>
+            <h2>Vision, translation, dubbing, voice cloning &amp; deep work.</h2>
+          </div>
+          <p>
+            Every online Sarvam service is cleanly sandboxed behind opt-in <strong>Services</strong> permissions
+            (default OFF) and excluded from offline background tasks.
+          </p>
+        </div>
+
+        <div class="phase-f-grid">
+          <article class="phase-f-card tilt-card spotlight reveal">
+            <div class="phase-f-meta">
+              <div class="phase-f-icon">
+                <svg viewBox="0 0 24 24">
+                  <path class="draw-path" d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/>
+                  <circle class="draw-path" cx="12" cy="12" r="3"/>
+                </svg>
+              </div>
+              <span class="phase-f-opt">Lively</span>
+            </div>
+            <span class="phase-f-tag">Vision · Camera / Screen / Photo</span>
+            <h3>See what you see</h3>
+            <p>
+              Point the camera, share your screen continuously across apps, or snap a photo — powered by
+              <code>gemma4</code> fast vision and <code>glm5.3-flash</code> deep analysis.
+            </p>
+          </article>
+
+          <article class="phase-f-card tilt-card spotlight reveal" data-delay="50">
+            <div class="phase-f-meta">
+              <div class="phase-f-icon">
+                <svg viewBox="0 0 24 24">
+                  <path class="draw-path" d="M12 2L4 7l8 5 8-5-8-5z"/>
+                  <path class="draw-path" d="M4 17l8 5 8-5"/>
+                  <path class="draw-path" d="M4 12l8 5 8-5"/>
+                </svg>
+              </div>
+              <span class="phase-f-opt">Default ON</span>
+            </div>
+            <span class="phase-f-tag">Prism Router + Dictate</span>
+            <h3>Faster turns &amp; one-shot mic</h3>
+            <p>
+              Smart tool-schema routing cuts latency and cost automatically, paired with direct
+              <code>saaras:v4</code> dictation right inside the chat composer.
+            </p>
+          </article>
+
+          <article class="phase-f-card tilt-card spotlight reveal" data-delay="100">
+            <div class="phase-f-meta">
+              <div class="phase-f-icon">
+                <svg viewBox="0 0 24 24">
+                  <path class="draw-path" d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1"/>
+                  <path class="draw-path" d="M22 22l-5-10-5 10M14 18h6"/>
+                </svg>
+              </div>
+              <span class="phase-f-opt">Opt-in OFF</span>
+            </div>
+            <span class="phase-f-tag">Mayura &amp; Sarvam-Translate</span>
+            <h3>Native + romanized scripts</h3>
+            <p>
+              Translate notes, messages, and full PDF/DOCX documents across 23 Indian languages with
+              dual-script display text inside Lively.
+            </p>
+          </article>
+
+          <article class="phase-f-card tilt-card spotlight reveal">
+            <div class="phase-f-meta">
+              <div class="phase-f-icon">
+                <svg viewBox="0 0 24 24">
+                  <path class="draw-path" d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/>
+                  <path class="draw-path" d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/>
+                </svg>
+              </div>
+              <span class="phase-f-opt">v3.7 UX</span>
+            </div>
+            <span class="phase-f-tag">Instant Voice Clone</span>
+            <h3>Speak in your own voice</h3>
+            <p>
+              Guided 5–15s recording with live timer, mic-level meter, local silence validation,
+              auto-stop safety, and clean human-readable Sarvam errors.
+            </p>
+          </article>
+
+          <article class="phase-f-card tilt-card spotlight reveal" data-delay="50">
+            <div class="phase-f-meta">
+              <div class="phase-f-icon">
+                <svg viewBox="0 0 24 24">
+                  <rect class="draw-path" x="2" y="4" width="20" height="16" rx="2"/>
+                  <path class="draw-path" d="M10 9l5 3-5 3V9z"/>
+                </svg>
+              </div>
+              <span class="phase-f-opt">Opt-in OFF</span>
+            </div>
+            <span class="phase-f-tag">Content Studio Dubbing</span>
+            <h3>Share video → dubbed audio</h3>
+            <p>
+              Receive audio or video straight from any app via Android <code>ACTION_SEND</code>, track
+              dubbing exports per language, and keep media ready locally.
+            </p>
+          </article>
+
+          <article class="phase-f-card tilt-card spotlight reveal" data-delay="100">
+            <div class="phase-f-meta">
+              <div class="phase-f-icon">
+                <svg viewBox="0 0 24 24">
+                  <path class="draw-path" d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.9.6 2.8.7A2 2 0 0 1 22 16.9z"/>
+                </svg>
+              </div>
+              <span class="phase-f-opt">Opt-in OFF</span>
+            </div>
+            <span class="phase-f-tag">Voice Agents &amp; Cowork</span>
+            <h3>Outbound calls &amp; deep work</h3>
+            <p>
+              Trigger configurable Sarvam outbound calls (<code>CallMeTool</code>) and background managed-agent
+              research tasks (<code>DeepResearchTool</code>).
+            </p>
+          </article>
+        </div>
+      </div>
     </section>
 
     <!-- 19-Second Remastered Launch Film -->
@@ -597,12 +775,18 @@
         </div>
 
         <div class="arch-bridge" aria-hidden="true">
-          <div class="arch-line"></div>
+          <svg class="arch-svg-bridge" viewBox="0 0 92 140">
+            <path class="arch-svg-track" d="M46 4 L46 136" />
+            <path class="arch-svg-pulse" d="M46 4 L46 136" />
+            <path class="arch-svg-track" d="M22 24 C22 70, 70 70, 70 116" />
+            <path class="arch-svg-pulse rev" d="M22 24 C22 70, 70 70, 70 116" />
+            <path class="arch-svg-track" d="M70 24 C70 70, 22 70, 22 116" />
+            <path class="arch-svg-pulse" d="M70 24 C70 70, 22 70, 22 116" />
+          </svg>
           <div class="arch-pill">
             <span class="pulse-dot"></span>
             Direct TLS / WSS · BYOK
           </div>
-          <div class="arch-line"></div>
         </div>
 
         <div class="arch-col">
@@ -640,20 +824,18 @@
             </p>
             <div class="install-actions">
               <a
-                class="btn btn-primary btn-lg"
-                href="https://github.com/pheww190/dristi/raw/finaldestination/android/buildcache/app2.7.apk"
+                class="btn btn-primary btn-lg btn-magnetic"
+                href="https://github.com/pheww190/dristi/raw/finaldestination/android/buildcache/app3.7.apk"
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                Download APK (app2.7)
+                Download APK (v3.7)
               </a>
               <a
-                class="btn btn-secondary btn-lg"
-                href="https://github.com/pheww190/dristi/raw/finaldestination/android/buildcache/app-debug.apk"
-                target="_blank"
-                rel="noopener noreferrer"
+                class="btn btn-secondary btn-lg btn-magnetic"
+                href="demo.html"
               >
-                app-debug.apk
+                Open Web Demo
               </a>
             </div>
             <p class="install-note">
@@ -699,7 +881,14 @@
       </div>
       <div class="footer-bottom">
         <span>Built with Kotlin, Jetpack Compose &amp; Sarvam AI.</span>
-        <span>Open-source early preview · Privacy first</span>
+        <span>Open-source preview (v3.7) · Privacy first</span>
+      </div>
+      <div class="motion-credits">
+        Motion stack inspired by
+        <span>mrdoob/three.js</span>
+        <span>JDhruv14/line-art-animation</span>
+        <span>xikhar/papercraft</span>
+        <span>doorlessai/explainer-video</span>
       </div>
     </div>
   </footer>
@@ -722,5 +911,6 @@
   </div>
 
   <script src="script.js"></script>
+  <script type="module" src="hero3d.js"></script>
 </body>
 </html>
