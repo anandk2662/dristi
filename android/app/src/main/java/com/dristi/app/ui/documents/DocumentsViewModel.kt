@@ -322,13 +322,14 @@ class DocumentsViewModel(
         AppError.InvalidKey -> "Invalid API key (401/403)."
         AppError.InsufficientCredits -> "Out of Sarvam credits (402). Top up in Dashboard."
         is AppError.RateLimited -> "Rate limit hit (429). Please retry shortly."
-        is AppError.BadRequest -> "Request rejected (400): ${error.requestId ?: "check schema/file"}"
+        is AppError.BadRequest -> error.requestId?.takeIf { it.isNotBlank() }
+            ?: "Request rejected — check schema/file."
         is AppError.NotFound -> "Not found (404): ${error.model ?: "resource"}"
         is AppError.ServerError -> "Server error (${error.status}): ${error.requestId ?: "try again"}"
         is AppError.NetworkUnavailable -> "Network error: ${error.cause ?: "offline"}"
         AppError.Timeout -> "Document job timed out."
         is AppError.MalformedResponse -> "Unexpected response: ${error.detail ?: "parse error"}"
-        else -> error.toString()
+        else -> "Operation failed."
     }
 
     class Factory(

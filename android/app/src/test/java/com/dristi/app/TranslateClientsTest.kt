@@ -75,7 +75,7 @@ class TranslateClientsTest {
                 path.endsWith("/live-status") -> {
                     val n = liveStatusPolls.incrementAndGet()
                     val state = if (n < 2) "Running" else "Completed"
-                    val resp = """{"job_state":"$state","translations":[{"language_code":"hi-IN","state":"$state"}]}""".toByteArray()
+                    val resp = """{"job_state":"$state","translations":[{"target_language_code":"hi-IN","state":"$state"}]}""".toByteArray()
                     ex.responseHeaders.add("Content-Type", "application/json")
                     ex.sendResponseHeaders(200, resp.size.toLong())
                     ex.responseBody.use { it.write(resp) }
@@ -92,6 +92,8 @@ class TranslateClientsTest {
                     ex.responseBody.use { it.write(resp) }
                 }
                 path.endsWith("/export") -> {
+                    val query = ex.requestURI.query.orEmpty()
+                    assertTrue("PDF export must use txt (not md), query was: $query", query.contains("format=txt"))
                     val resp = """{"export_id":"exp-1"}""".toByteArray()
                     ex.responseHeaders.add("Content-Type", "application/json")
                     ex.sendResponseHeaders(202, resp.size.toLong())

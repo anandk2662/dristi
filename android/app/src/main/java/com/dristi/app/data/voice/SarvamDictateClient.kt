@@ -232,14 +232,8 @@ class SarvamDictateClient(
         }
     }
 
-    private fun mapHttpError(status: HttpStatusCode, body: String): AppError = when (status) {
-        HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden -> AppError.InvalidKey
-        HttpStatusCode.PaymentRequired -> AppError.InsufficientCredits
-        HttpStatusCode.TooManyRequests -> AppError.RateLimited(null)
-        HttpStatusCode.BadRequest -> AppError.BadRequest(body.take(180).ifBlank { null })
-        HttpStatusCode.RequestTimeout, HttpStatusCode.GatewayTimeout -> AppError.Timeout
-        else -> AppError.ServerError(status.value, body.take(180).ifBlank { null })
-    }
+    private fun mapHttpError(status: HttpStatusCode, body: String): AppError =
+        com.dristi.app.core.error.SarvamErrorParser.mapHttpError(status.value, body)
 
     companion object {
         const val DEFAULT_BASE_URL = "https://api.sarvam.ai"

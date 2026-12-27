@@ -87,12 +87,9 @@ class SarvamTranslateClient(
                         translatedParts += translated
                         lastRequestId = obj["request_id"]?.jsonPrimitive?.contentOrNull
                     }
-                    HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden -> return AppResult.Failure(AppError.InvalidKey)
-                    HttpStatusCode.PaymentRequired -> return AppResult.Failure(AppError.InsufficientCredits)
-                    HttpStatusCode.TooManyRequests -> return AppResult.Failure(AppError.RateLimited(null))
-                    HttpStatusCode.BadRequest -> return AppResult.Failure(AppError.BadRequest(body.take(180).ifBlank { null }))
-                    HttpStatusCode.RequestTimeout, HttpStatusCode.GatewayTimeout -> return AppResult.Failure(AppError.Timeout)
-                    else -> return AppResult.Failure(AppError.ServerError(response.status.value, body.take(180).ifBlank { null }))
+                    else -> return AppResult.Failure(
+                        com.dristi.app.core.error.SarvamErrorParser.mapHttpError(response.status.value, body),
+                    )
                 }
             } catch (e: Exception) {
                 return AppResult.Failure(AppError.NetworkUnavailable(e.message ?: "Translation failed"))

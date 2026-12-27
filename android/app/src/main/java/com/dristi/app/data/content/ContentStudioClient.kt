@@ -149,7 +149,7 @@ class ContentStudioClient(
             // Step 5: Poll export-status (source of truth for signed download_url)
             var downloadUrl: String? = null
             for (attempt in 0 until maxPollAttempts) {
-                val exportResp = httpClient.get("$normalizedBase/dubbing/jobs/$jobId/export-status") {
+                val exportResp = httpClient.get("$normalizedBase/dubbing/jobs/$jobId/export-status?limit=50") {
                     header(AUTH_HEADER, key)
                 }
                 val exportText = exportResp.bodyAsText()
@@ -158,24 +158,61 @@ class ContentStudioClient(
                 }
                 val exportJson = runCatching { json.parseToJsonElement(exportText).jsonObject }.getOrNull()
                     ?: return AppResult.Failure(AppError.MalformedResponse("Invalid JSON from dubbing export-status"))
-                val exportState = exportJson["export_state"]?.jsonPrimitive?.contentOrNull
-                    ?: exportJson["status"]?.jsonPrimitive?.contentOrNull
-                    ?: exportJson["state"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val candidateUrl = exportJson["download_url"]?.jsonPrimitive?.contentOrNull
-                    ?: exportJson["output_url"]?.jsonPrimitive?.contentOrNull
-                    ?: exportJson["exports"]?.jsonArray?.firstOrNull()?.jsonObject?.get("download_url")?.jsonPrimitive?.contentOrNull
-                if (!candidateUrl.isNullOrBlank() &&
-                    (exportState.isBlank() ||
-                        exportState.equals("completed", ignoreCase = true) ||
-                        exportState.equals("ready", ignoreCase = true))
-                ) {
-                    downloadUrl = candidateUrl.trim()
-                    break
-                }
-                if (exportState.equals("failed", ignoreCase = true) ||
-                    exportState.equals("error", ignoreCase = true)
-                ) {
-                    return AppResult.Failure(AppError.ServerError(500, "Dubbing export failed"))
+
+                val dataObj = exportJson["data"] as? kotlinx.serialization.json.JsonObject
+                val exportsArray = (dataObj?.get("exports") ?: exportJson["exports"])
+                    as? kotlinx.serialization.json.JsonArray
+
+                if (exportsArray != null) {
+                    val entries = exportsArray.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+                    val matchingLang = entries.filter { entry ->
+                        val lang = entry["target_language"]?.jsonPrimitive?.contentOrNull
+                            ?: entry["target_language_code"]?.jsonPrimitive?.contentOrNull
+                        lang == null || lang.equals(safeTarget, ignoreCase = true)
+                    }.ifEmpty { entries }
+
+                    val completedEntry = matchingLang.firstOrNull { entry ->
+                        val st = entry["status"]?.jsonPrimitive?.contentOrNull
+                            ?: entry["export_state"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val url = entry["download_url"]?.jsonPrimitive?.contentOrNull
+                            ?: entry["output_url"]?.jsonPrimitive?.contentOrNull
+                        !url.isNullOrBlank() &&
+                            (st.equals("completed", ignoreCase = true) ||
+                                st.equals("ready", ignoreCase = true))
+                    }
+                    val resolvedEntryUrl = completedEntry?.get("download_url")?.jsonPrimitive?.contentOrNull
+                        ?: completedEntry?.get("output_url")?.jsonPrimitive?.contentOrNull
+                    if (!resolvedEntryUrl.isNullOrBlank()) {
+                        downloadUrl = resolvedEntryUrl.trim()
+                        break
+                    }
+                    val allFailed = matchingLang.isNotEmpty() && matchingLang.all { entry ->
+                        val st = entry["status"]?.jsonPrimitive?.contentOrNull
+                            ?: entry["export_state"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        st.equals("failed", ignoreCase = true) || st.equals("error", ignoreCase = true)
+                    }
+                    if (allFailed) {
+                        return AppResult.Failure(AppError.ServerError(500, "Dubbing export failed"))
+                    }
+                } else {
+                    val exportState = exportJson["export_state"]?.jsonPrimitive?.contentOrNull
+                        ?: exportJson["state"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val candidateUrl = exportJson["download_url"]?.jsonPrimitive?.contentOrNull
+                        ?: exportJson["output_url"]?.jsonPrimitive?.contentOrNull
+                        ?: dataObj?.get("download_url")?.jsonPrimitive?.contentOrNull
+                    if (!candidateUrl.isNullOrBlank() &&
+                        (exportState.isBlank() ||
+                            exportState.equals("completed", ignoreCase = true) ||
+                            exportState.equals("ready", ignoreCase = true))
+                    ) {
+                        downloadUrl = candidateUrl.trim()
+                        break
+                    }
+                    if (exportState.equals("failed", ignoreCase = true) ||
+                        exportState.equals("error", ignoreCase = true)
+                    ) {
+                        return AppResult.Failure(AppError.ServerError(500, "Dubbing export failed"))
+                    }
                 }
                 if (attempt < maxPollAttempts - 1 && pollDelayMs > 0L) delay(pollDelayMs)
             }
@@ -211,14 +248,8 @@ class ContentStudioClient(
         }
     }
 
-    private fun mapHttpError(status: Int, body: String): AppError = when (status) {
-        401, 403 -> AppError.InvalidKey
-        402 -> AppError.InsufficientCredits
-        429 -> AppError.RateLimited(retryAfterSeconds = null)
-        400, 422 -> AppError.BadRequest(body.take(200))
-        404 -> AppError.NotFound(body.take(120))
-        else -> AppError.ServerError(status, body.take(200))
-    }
+    private fun mapHttpError(status: Int, body: String): AppError =
+        com.dristi.app.core.error.SarvamErrorParser.mapHttpError(status, body)
 
     companion object {
         const val DEFAULT_BASE_URL = "https://api.sarvam.ai"

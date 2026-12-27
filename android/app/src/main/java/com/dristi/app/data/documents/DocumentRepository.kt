@@ -431,12 +431,13 @@ class DocumentRepository(
         AppError.InvalidKey -> "Invalid API key (401/403)."
         AppError.InsufficientCredits -> "Out of Sarvam credits (402). Top up in Dashboard."
         is AppError.RateLimited -> "Rate limited (429). Please retry shortly."
-        is AppError.BadRequest -> "Bad request (400): ${error.requestId ?: "check file or language"}"
+        is AppError.BadRequest -> error.requestId?.takeIf { it.isNotBlank() }
+            ?: "Request rejected — check file or language."
         is AppError.NotFound -> "Not found (404): ${error.model ?: "endpoint/resource"}"
         is AppError.ServerError -> "Server error (${error.status}): ${error.requestId ?: "try again"}"
         is AppError.NetworkUnavailable -> "Network error: ${error.cause ?: "offline"}"
         AppError.Timeout -> "Document job timed out while processing."
         is AppError.MalformedResponse -> "Unexpected response: ${error.detail ?: "parse error"}"
-        else -> error.toString()
+        else -> "Document operation failed."
     }
 }

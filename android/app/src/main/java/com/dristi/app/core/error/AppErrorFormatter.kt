@@ -39,10 +39,11 @@ fun AppError.toUserMessage(context: Context): String = when (this) {
         }
     }
     is AppError.BadRequest -> {
-        if (!requestId.isNullOrBlank()) {
-            context.getString(R.string.err_bad_request_id, requestId)
-        } else {
-            context.getString(R.string.err_bad_request)
+        val detail = requestId?.trim()
+        when {
+            detail.isNullOrEmpty() -> context.getString(R.string.err_bad_request)
+            detail.contains(' ') -> detail
+            else -> context.getString(R.string.err_bad_request_id, detail)
         }
     }
     is AppError.NotFound -> {
@@ -53,10 +54,11 @@ fun AppError.toUserMessage(context: Context): String = when (this) {
         }
     }
     is AppError.ServerError -> {
-        if (!requestId.isNullOrBlank()) {
-            context.getString(R.string.err_server_id, status, requestId)
-        } else {
-            context.getString(R.string.err_server, status)
+        val detail = requestId?.trim()
+        when {
+            detail.isNullOrEmpty() -> context.getString(R.string.err_server, status)
+            detail.contains(' ') -> "Server error ($status): $detail"
+            else -> context.getString(R.string.err_server_id, status, detail)
         }
     }
     is AppError.NetworkUnavailable -> {

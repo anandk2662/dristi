@@ -394,9 +394,32 @@ fun SettingsScreen(
                     uiState.voiceCloneStatus?.let { status ->
                         Text(
                             text = status,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (uiState.voiceCloneIsError) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
                         )
+                    }
+                    if (uiState.isRecordingVoiceSample) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            val secs = uiState.recordingSeconds.coerceIn(0, 15)
+                            Text(
+                                text = String.format(
+                                    java.util.Locale.US,
+                                    "Recording %02d:%02d / 00:15 (min 5s clear speech)",
+                                    secs / 60,
+                                    secs % 60,
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { uiState.recordingLevel.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().height(6.dp),
+                            )
+                        }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
