@@ -9,13 +9,16 @@ import com.dristi.app.data.documents.DocumentDatabase
 import com.dristi.app.data.documents.DocumentRepository
 import com.dristi.app.data.notes.NoteDatabase
 import com.dristi.app.data.notes.NoteRepository
+import com.dristi.app.data.routing.PrismRouter
 import com.dristi.app.data.scheduler.TaskDatabase
 import com.dristi.app.data.scheduler.TaskRepository
 import com.dristi.app.data.settings.ApiSettings
 import com.dristi.app.data.settings.SettingsRepository
 import com.dristi.app.data.settings.ToolPermissionStore
 import com.dristi.app.data.settings.UsageStatsStore
+import com.dristi.app.data.vision.SarvamVisionClient
 import com.dristi.app.data.voice.ApiConnectionTester
+import com.dristi.app.data.voice.SarvamDictateClient
 import com.dristi.app.data.voice.SarvamSttClient
 import com.dristi.app.data.voice.SarvamTtsClient
 import com.dristi.app.data.voice.SarvamTtsPreviewClient
@@ -23,10 +26,13 @@ import com.dristi.app.data.voice.SarvamVoiceConfig
 import com.dristi.app.data.voice.VoiceOutputMode
 import com.dristi.app.data.voice.VoicePreviewDatabase
 import com.dristi.app.domain.chat.ChatService
+import com.dristi.app.domain.routing.IntentRouter
 import com.dristi.app.domain.tools.ConfirmationCoordinator
 import com.dristi.app.domain.tools.ToolOrigin
 import com.dristi.app.domain.tools.ToolRegistry
+import com.dristi.app.domain.voice.VoiceController
 import com.dristi.app.domain.voice.VoiceSessionManager
+import com.dristi.app.domain.voice.VoiceSettingsResolver
 import com.dristi.app.platform.audio.AudioPlayer
 import com.dristi.app.platform.audio.AudioRecorder
 import com.dristi.app.platform.audio.LocalVoicePreviewPlayer
@@ -51,7 +57,9 @@ import com.dristi.app.platform.tools.DeleteNoteTool
 import com.dristi.app.platform.tools.DeleteOfflineTaskTool
 import com.dristi.app.platform.tools.DeleteReminderTool
 import com.dristi.app.platform.tools.DeleteScheduledTaskTool
+import com.dristi.app.platform.tools.DismissAlarmTool
 import com.dristi.app.platform.tools.DismissNotificationTool
+import com.dristi.app.platform.tools.DismissTimerTool
 import com.dristi.app.platform.tools.DndTool
 import com.dristi.app.platform.tools.ExtractDocumentTool
 import com.dristi.app.platform.tools.GetDeviceStatusTool
@@ -59,6 +67,7 @@ import com.dristi.app.platform.tools.GetDeviceTimeTool
 import com.dristi.app.platform.tools.GetDocumentTool
 import com.dristi.app.platform.tools.GetNextAlarmTool
 import com.dristi.app.platform.tools.GetNoteTool
+import com.dristi.app.platform.tools.GetVoiceStateTool
 import com.dristi.app.platform.tools.ListDocumentsTool
 import com.dristi.app.platform.tools.ListEventsTool
 import com.dristi.app.platform.tools.ListNotesTool
@@ -66,8 +75,10 @@ import com.dristi.app.platform.tools.ListNotificationsTool
 import com.dristi.app.platform.tools.ListOfflineTasksTool
 import com.dristi.app.platform.tools.ListRemindersTool
 import com.dristi.app.platform.tools.ListScheduledTasksTool
+import com.dristi.app.platform.tools.ListVoiceModelsTool
 import com.dristi.app.platform.tools.OpenSettingsPanelTool
 import com.dristi.app.platform.tools.ReadSmsTool
+import com.dristi.app.platform.tools.RepositoryVoiceToolStore
 import com.dristi.app.platform.tools.RunOfflineTaskNowTool
 import com.dristi.app.platform.tools.RunScheduledTaskNowTool
 import com.dristi.app.platform.tools.SearchEventsTool
@@ -79,11 +90,18 @@ import com.dristi.app.platform.tools.SetFlashlightTool
 import com.dristi.app.platform.tools.SetNoteReminderTool
 import com.dristi.app.platform.tools.SetRingerModeTool
 import com.dristi.app.platform.tools.SetScreenTimeoutTool
+import com.dristi.app.platform.tools.SetVoiceLanguageTool
+import com.dristi.app.platform.tools.SetVoiceModelTool
+import com.dristi.app.platform.tools.SetVoiceSpeakerTool
 import com.dristi.app.platform.tools.SettingsTool
+import com.dristi.app.platform.tools.ShowAlarmsTool
+import com.dristi.app.platform.tools.ShowTimersTool
+import com.dristi.app.platform.tools.SnoozeAlarmTool
 import com.dristi.app.platform.tools.SnoozeReminderTool
 import com.dristi.app.platform.tools.TimerTool
 import com.dristi.app.platform.tools.UpdateEventTool
 import com.dristi.app.platform.tools.UpdateNoteTool
+import com.dristi.app.platform.tools.VoiceToolStore
 import com.dristi.app.platform.tools.VolumeTool
 import kotlinx.coroutines.flow.first
 import okhttp3.OkHttpClient
@@ -168,6 +186,29 @@ class AppContainer(context: Context) {
         CalendarHelper(appContext)
     }
 
+    val voiceSettingsResolver: VoiceSettingsResolver by lazy {
+        VoiceSettingsResolver(
+            settingsRepository = settingsRepository,
+            chatRepository = chatRepository,
+        )
+    }
+
+    val voiceToolStore: VoiceToolStore by lazy {
+        RepositoryVoiceToolStore(
+            settingsRepository = settingsRepository,
+            chatRepository = chatRepository,
+            resolver = voiceSettingsResolver,
+        )
+    }
+
+    // Breaks circular lazy init between toolRegistry (voice tools) and voiceSessionManager.
+    private val voiceControllerProxy: VoiceController = object : VoiceController {
+        override fun voiceState() = voiceSessionManager.voiceState()
+        override fun setLanguage(code: String, lock: Boolean?) = voiceSessionManager.setLanguage(code, lock)
+        override fun setModel(modelId: String, speakerId: String?) = voiceSessionManager.setModel(modelId, speakerId)
+        override fun setSpeaker(speakerId: String) = voiceSessionManager.setSpeaker(speakerId)
+    }
+
     val toolRegistry: ToolRegistry by lazy {
         ToolRegistry(
             tools = listOf(
@@ -179,8 +220,13 @@ class AppContainer(context: Context) {
                     noteRepository = noteRepository,
                     documentRepository = documentRepository,
                 ),
-                AlarmTool(appContext, taskRepository),
-                TimerTool(appContext, taskRepository),
+                AlarmTool(appContext),
+                ShowAlarmsTool(appContext),
+                DismissAlarmTool(appContext),
+                SnoozeAlarmTool(appContext),
+                TimerTool(appContext),
+                ShowTimersTool(appContext),
+                DismissTimerTool(appContext),
                 DndTool(appContext),
                 VolumeTool(appContext),
                 SendNotificationTool(appContext, permissionChecker),
@@ -209,6 +255,32 @@ class AppContainer(context: Context) {
                 ListDocumentsTool(documentRepository),
                 GetDocumentTool(documentRepository),
                 ExtractDocumentTool(documentRepository),
+                com.dristi.app.platform.tools.TranslateDocumentTool(documentRepository),
+                // Phase F: Translation & Content Studio
+                com.dristi.app.platform.tools.TranslateTextTool(
+                    translationProvider = translationProvider,
+                    apiKeyProvider = { settingsRepository.apiKey.first() },
+                ),
+                com.dristi.app.platform.tools.DubMediaTool(
+                    dubbingClient = contentStudioClient,
+                    documentRepository = documentRepository,
+                    apiKeyProvider = { settingsRepository.apiKey.first() },
+                    outputDirProvider = {
+                        java.io.File(appContext.filesDir, "dubbed").apply { mkdirs() }
+                    },
+                ),
+                // Phase F: Voice Agents & Cowork
+                com.dristi.app.platform.tools.CallMeTool(
+                    callAgentClient = voiceAgentsClient,
+                    configProvider = { settingsRepository.voiceAgentsConfig.first() },
+                    defaultLanguageProvider = { settingsRepository.languageCode.first() },
+                ),
+                com.dristi.app.platform.tools.DeepResearchTool(
+                    workAgentClient = coworkClient,
+                    noteRepository = noteRepository,
+                    apiKeyProvider = { settingsRepository.apiKey.first() },
+                    agentIdProvider = { settingsRepository.coworkAgentId.first() },
+                ),
                 // Phase C: Clock & Reminders
                 CreateReminderTool(noteRepository, reminderScheduler, taskRepository),
                 ListRemindersTool(noteRepository),
@@ -238,27 +310,87 @@ class AppContainer(context: Context) {
                 CreateEventTool(calendarHelper, permissionChecker, taskRepository),
                 UpdateEventTool(calendarHelper, permissionChecker),
                 DeleteEventTool(calendarHelper, permissionChecker, taskRepository),
+                // Phase E: Voice control tools
+                SetVoiceLanguageTool(voiceToolStore, voiceControllerProxy),
+                GetVoiceStateTool(voiceToolStore, voiceControllerProxy),
+                ListVoiceModelsTool(),
+                SetVoiceModelTool(voiceToolStore, voiceControllerProxy),
+                SetVoiceSpeakerTool(voiceToolStore, voiceControllerProxy),
             ),
             permissionGate = toolPermissionStore,
         )
     }
 
+    val mayuraClient: com.dristi.app.data.translate.MayuraClient by lazy {
+        com.dristi.app.data.translate.MayuraClient()
+    }
+
+    val sarvamTranslateClient: com.dristi.app.data.translate.SarvamTranslateClient by lazy {
+        com.dristi.app.data.translate.SarvamTranslateClient()
+    }
+
+    val translationProvider: com.dristi.app.domain.translate.TranslationProvider by lazy {
+        com.dristi.app.data.translate.SmartTranslationProvider(
+            mayuraClient = mayuraClient,
+            sarvamTranslateClient = sarvamTranslateClient,
+        )
+    }
+
+    val contentStudioClient: com.dristi.app.data.content.ContentStudioClient by lazy {
+        com.dristi.app.data.content.ContentStudioClient()
+    }
+
+    val voiceCloneClient: com.dristi.app.data.voice.VoiceCloneClient by lazy {
+        com.dristi.app.data.voice.VoiceCloneClient()
+    }
+
+    val voiceAgentsClient: com.dristi.app.data.agents.VoiceAgentsClient by lazy {
+        com.dristi.app.data.agents.VoiceAgentsClient()
+    }
+
+    val coworkClient: com.dristi.app.data.agents.CoworkClient by lazy {
+        com.dristi.app.data.agents.CoworkClient()
+    }
+
+    val intentRouter: IntentRouter by lazy {
+        PrismRouter(
+            apiKeyProvider = { settingsRepository.apiKey.first() },
+            enabledProvider = { settingsRepository.prismRouterEnabled.first() },
+        )
+    }
+
+    val sarvamDictateClient: SarvamDictateClient by lazy {
+        SarvamDictateClient(okHttpClient = voiceOkHttpClient)
+    }
+
     private fun buildInteractiveChatService(
         settingsProvider: suspend () -> ApiSettings,
+        systemPrompt: String? = null,
         systemPromptProvider: (() -> String?)? = null,
+        alwaysIncludeVoiceTools: Boolean = false,
     ): ChatService = OpenAiChatService(
         settingsProvider = settingsProvider,
         toolSchemasProvider = { toolRegistry.schemas() },
+        toolSchemasForMessageProvider = { userText ->
+            val decision = intentRouter.route(userText)
+            toolRegistry.schemasForDecision(
+                decision = decision,
+                alwaysIncludeVoiceTools = alwaysIncludeVoiceTools,
+            )
+        },
         toolExecutor = { name, args ->
             toolRegistry.execute(name, args, origin = ToolOrigin.INTERACTIVE)
         },
         includeTools = true,
+        systemPrompt = systemPrompt,
         systemPromptProvider = systemPromptProvider,
     )
 
     val chatService: ChatService by lazy {
         buildInteractiveChatService(
             settingsProvider = { settingsRepository.apiSettings.first() },
+            systemPrompt = TASK_DISTINCTION_SYSTEM_PROMPT,
+            alwaysIncludeVoiceTools = false,
         )
     }
 
@@ -270,10 +402,18 @@ class AppContainer(context: Context) {
         OpenAiChatService(
             settingsProvider = { settingsRepository.apiSettings.first() },
             toolSchemasProvider = { toolRegistry.schemas() },
+            toolSchemasForMessageProvider = { userText ->
+                val decision = intentRouter.route(userText)
+                toolRegistry.schemasForDecision(
+                    decision = decision,
+                    alwaysIncludeVoiceTools = false,
+                )
+            },
             toolExecutor = { name, args ->
                 toolRegistry.execute(name, args, origin = ToolOrigin.AGENT)
             },
             includeTools = true,
+            systemPrompt = TASK_DISTINCTION_SYSTEM_PROMPT,
         )
     }
 
@@ -283,6 +423,14 @@ class AppContainer(context: Context) {
 
     val apiConnectionTester: ApiConnectionTester by lazy {
         ApiConnectionTester()
+    }
+
+    val sarvamVisionClient: SarvamVisionClient by lazy {
+        SarvamVisionClient(okHttpClient = voiceOkHttpClient)
+    }
+
+    val screenCaptureManager: com.dristi.app.platform.vision.ScreenCaptureManager by lazy {
+        com.dristi.app.platform.vision.ScreenCaptureManager(appContext)
     }
 
     val sttClient: SarvamSttClient by lazy {
@@ -338,6 +486,7 @@ class AppContainer(context: Context) {
                 )
             },
             systemPromptProvider = { dynamicVoiceSystemPrompt },
+            alwaysIncludeVoiceTools = true,
         )
     }
 
@@ -355,6 +504,30 @@ class AppContainer(context: Context) {
             onUsageSttSeconds = { seconds -> usageStatsStore.recordSttSeconds(seconds) },
             onUsageTtsChars = { chars -> usageStatsStore.recordTtsCharacters(chars) },
             onQuotaExhausted = { usageStatsStore.markCreditsExhausted(true) },
+            voiceSettingsResolver = voiceSettingsResolver,
+            mayuraTranslator = mayuraClient,
+            voiceCloneSynthesizer = { apiKey, text, lang, voiceId ->
+                voiceCloneClient.cloneSynthesize(
+                    apiKey = apiKey,
+                    text = text,
+                    languageCode = lang,
+                    voiceId = voiceId,
+                )
+            },
         )
+    }
+
+    companion object {
+        const val TASK_DISTINCTION_SYSTEM_PROMPT =
+            "You are Dristi, a helpful Android assistant. Distinguish clearly between " +
+                "Offline Android system tasks (require NO internet/LLM: alarms, timers, " +
+                "reminders, notes, calendar, DND, volume, flashlight, ringer, display, " +
+                "contacts, call log, SMS, notifications, settings) and Online AI tasks " +
+                "(require internet/LLM reasoning). Always manage alarms and timers directly " +
+                "in Android's default Clock app via set_alarm, show_alarms, dismiss_alarm, " +
+                "snooze_alarm, get_next_alarm, set_timer, show_timers, and dismiss_timer—" +
+                "never treat alarms or timers as app-owned tasks. When scheduling future " +
+                "offline device actions, use create_offline_task; reserve create_scheduled_task " +
+                "strictly for tasks that require internet or LLM reasoning."
     }
 }

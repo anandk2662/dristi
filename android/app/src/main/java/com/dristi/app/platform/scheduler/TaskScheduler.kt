@@ -68,12 +68,12 @@ class TaskScheduler(
                     TaskExecutionWorker.KEY_MANUAL_RUN to true,
                 ),
             )
-            .addTag(aiWorkName(taskId))
+            .addTag(aiManualWorkName(taskId))
             .build()
 
         workManager.enqueueUniqueWork(
-            aiWorkName(taskId),
-            ExistingWorkPolicy.KEEP,
+            aiManualWorkName(taskId),
+            ExistingWorkPolicy.REPLACE,
             request,
         )
     }
@@ -118,12 +118,12 @@ class TaskScheduler(
                     TaskExecutionWorker.KEY_MANUAL_RUN to true,
                 ),
             )
-            .addTag(offlineWorkName(taskId))
+            .addTag(offlineManualWorkName(taskId))
             .build()
 
         workManager.enqueueUniqueWork(
-            offlineWorkName(taskId),
-            ExistingWorkPolicy.KEEP,
+            offlineManualWorkName(taskId),
+            ExistingWorkPolicy.REPLACE,
             request,
         )
     }
@@ -176,6 +176,8 @@ class TaskScheduler(
         private const val TAG = "TaskScheduler"
 
         fun aiWorkName(taskId: String): String = "task-$taskId"
+        fun aiManualWorkName(taskId: String): String = "task-manual-$taskId"
         fun offlineWorkName(taskId: String): String = "offline-$taskId"
+        fun offlineManualWorkName(taskId: String): String = "offline-manual-$taskId"
     }
 }

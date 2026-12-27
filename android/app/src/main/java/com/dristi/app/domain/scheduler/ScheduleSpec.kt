@@ -31,6 +31,8 @@ enum class TaskCreator {
 enum class TaskType {
     AI,
     OFFLINE,
+    CALL,
+    WORK,
 }
 
 data class ScheduleSpec(

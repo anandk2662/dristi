@@ -1,5 +1,6 @@
 package com.dristi.app.data.documents
 
+import com.dristi.app.core.error.AppError
 import com.dristi.app.core.error.AppResult
 import java.io.File
 import java.util.UUID
@@ -21,16 +22,30 @@ class DocumentRepository(
         dao.getByConversation(conversationId)
     suspend fun getById(id: String): DocumentEntity? = dao.getById(id)
 
+    fun parseExtractedFields(rawJson: String): List<ExtractedFieldSummary> =
+        api.parseExtractedFields(rawJson)
+
+    fun parseClassifyResult(rawJson: String): ClassifyResultSummary? =
+        api.parseClassifyResult(rawJson)
+
+    fun parseSplitResult(rawJson: String): List<SplitSegmentSummary> =
+        api.parseSplitResult(rawJson)
+
     suspend fun ingestAndParse(
         title: String,
         file: File,
         mimeType: String,
         source: DocumentSource,
+        languageOverride: String? = null,
+        outputFormat: String = DocumentParseFormat.MD.wireValue,
         conversationId: String? = null,
     ): DocumentEntity {
         val now = clock()
         val id = UUID.randomUUID().toString()
-        val language = languageProvider().ifBlank { "en-IN" }
+        val language = DocumentAiCatalog.normalizeDocLanguage(
+            languageOverride?.takeIf { it.isNotBlank() } ?: languageProvider(),
+        )
+        val safeFormat = DocumentParseFormat.fromWire(outputFormat).wireValue
         val initial = DocumentEntity(
             id = id,
             title = title.trim().ifBlank { file.name },
@@ -38,6 +53,7 @@ class DocumentRepository(
             source = source.name,
             localPath = file.absolutePath,
             languageCode = language,
+            outputFormat = safeFormat,
             status = DocumentStatus.UPLOADING.name,
             conversationId = conversationId?.takeIf { it.isNotBlank() },
             createdAt = now,
@@ -47,7 +63,11 @@ class DocumentRepository(
         return runParsePipeline(initial)
     }
 
-    suspend fun retryParse(id: String): DocumentEntity? {
+    suspend fun retryParse(
+        id: String,
+        languageOverride: String? = null,
+        outputFormat: String? = null,
+    ): DocumentEntity? {
         val existing = dao.getById(id) ?: return null
         val path = existing.localPath
         if (path.isNullOrBlank() || !File(path).exists()) {
@@ -60,6 +80,10 @@ class DocumentRepository(
             return failed
         }
         val uploading = existing.copy(
+            languageCode = DocumentAiCatalog.normalizeDocLanguage(
+                languageOverride?.takeIf { it.isNotBlank() } ?: existing.languageCode,
+            ),
+            outputFormat = DocumentParseFormat.fromWire(outputFormat ?: existing.outputFormat).wireValue,
             status = DocumentStatus.UPLOADING.name,
             error = null,
             updatedAt = clock(),
@@ -68,17 +92,16 @@ class DocumentRepository(
         return runParsePipeline(uploading)
     }
 
-    suspend fun extractFields(id: String, schemaJson: String): AppResult<String> {
-        val entity = dao.getById(id) ?: return AppResult.Failure(
-            com.dristi.app.core.error.AppError.NotFound("Document not found"),
+    suspend fun extractFields(
+        id: String,
+        schemaJson: String,
+        outputFormat: String = DocumentExtractFormat.JSON.wireValue,
+    ): AppResult<String> {
+        val entity = dao.getById(id) ?: return AppResult.Failure(AppError.NotFound("Document not found"))
+        val file = existingFileOrError(entity) ?: return AppResult.Failure(
+            AppError.NotFound("Source file missing"),
         )
-        val path = entity.localPath ?: return AppResult.Failure(
-            com.dristi.app.core.error.AppError.NotFound("Source file missing"),
-        )
-        val file = File(path)
-        if (!file.exists()) {
-            return AppResult.Failure(com.dristi.app.core.error.AppError.NotFound("Source file missing"))
-        }
+        val safeFormat = DocumentExtractFormat.fromWire(outputFormat).wireValue
         val apiKey = apiKeyProvider().trim()
         val submit = api.submitExtractJob(
             apiKey = apiKey,
@@ -86,7 +109,8 @@ class DocumentRepository(
             mimeType = entity.mimeType,
             language = entity.languageCode,
             schemaJson = schemaJson,
-            idempotencyKey = "extract-$id-${schemaJson.hashCode()}",
+            outputFormat = safeFormat,
+            idempotencyKey = "extract-$id-${safeFormat}-${schemaJson.hashCode()}",
         )
         val jobId = when (submit) {
             is AppResult.Success -> submit.value.jobId
@@ -99,7 +123,83 @@ class DocumentRepository(
         return when (val results = api.getJobResults(apiKey, jobId)) {
             is AppResult.Failure -> results
             is AppResult.Success -> {
-                dao.update(entity.copy(extractedJson = results.value, updatedAt = clock()))
+                dao.update(
+                    entity.copy(
+                        extractedJson = results.value,
+                        extractFormat = safeFormat,
+                        updatedAt = clock(),
+                    ),
+                )
+                results
+            }
+        }
+    }
+
+    suspend fun classifyDocument(
+        id: String,
+        categories: List<DocumentClassifyCategory>,
+        unmatchedBehavior: String = "suggest_type",
+        maxPages: Int? = 3,
+    ): AppResult<String> {
+        val entity = dao.getById(id) ?: return AppResult.Failure(AppError.NotFound("Document not found"))
+        val file = existingFileOrError(entity) ?: return AppResult.Failure(
+            AppError.NotFound("Source file missing"),
+        )
+        val apiKey = apiKeyProvider().trim()
+        val submit = api.submitClassifyJob(
+            apiKey = apiKey,
+            file = file,
+            mimeType = entity.mimeType,
+            categories = categories,
+            unmatchedBehavior = unmatchedBehavior,
+            maxPages = maxPages,
+            idempotencyKey = "classify-$id-${categories.hashCode()}",
+        )
+        val jobId = when (submit) {
+            is AppResult.Success -> submit.value.jobId
+            is AppResult.Failure -> return submit
+        }
+        when (val poll = api.pollUntilTerminal(apiKey, jobId)) {
+            is AppResult.Failure -> return poll
+            is AppResult.Success -> Unit
+        }
+        return when (val results = api.getJobResults(apiKey, jobId)) {
+            is AppResult.Failure -> results
+            is AppResult.Success -> {
+                dao.update(entity.copy(classificationJson = results.value, updatedAt = clock()))
+                results
+            }
+        }
+    }
+
+    suspend fun splitDocument(
+        id: String,
+        categories: List<String> = emptyList(),
+    ): AppResult<String> {
+        val entity = dao.getById(id) ?: return AppResult.Failure(AppError.NotFound("Document not found"))
+        val file = existingFileOrError(entity) ?: return AppResult.Failure(
+            AppError.NotFound("Source file missing"),
+        )
+        val apiKey = apiKeyProvider().trim()
+        val submit = api.submitSplitJob(
+            apiKey = apiKey,
+            file = file,
+            mimeType = entity.mimeType,
+            categories = categories,
+            idempotencyKey = "split-$id-${categories.hashCode()}",
+        )
+        val jobId = when (submit) {
+            is AppResult.Success -> submit.value.jobId
+            is AppResult.Failure -> return submit
+        }
+        when (val poll = api.pollUntilTerminal(apiKey, jobId)) {
+            is AppResult.Failure -> return poll
+            is AppResult.Success -> Unit
+        }
+        return when (val results = api.getJobResults(apiKey, jobId)) {
+            is AppResult.Failure -> results
+            is AppResult.Success -> {
+                dao.update(entity.copy(splitJson = results.value, updatedAt = clock()))
                 results
             }
         }
@@ -108,9 +208,146 @@ class DocumentRepository(
     suspend fun deleteDocument(id: String) {
         val existing = dao.getById(id)
         if (existing?.localPath != null) {
-            runCatching { File(existing.localPath).delete() }
+            try {
+                File(existing.localPath).delete()
+            } catch (_: Exception) {
+            }
         }
         dao.deleteById(id)
+    }
+
+    /**
+     * Translates a stored document using Sarvam Document AI Translate's 6-step pipeline.
+     * Falls back to text-level [translationProvider] on parsed markdown if the async job fails.
+     */
+    suspend fun translateDocument(
+        id: String,
+        targetLanguageCode: String,
+        fallbackProvider: com.dristi.app.domain.translate.TranslationProvider? = null,
+    ): AppResult<DocumentEntity> {
+        val entity = dao.getById(id)
+            ?: return AppResult.Failure(AppError.NotFound("Document '$id' not found"))
+        val apiKey = apiKeyProvider().trim()
+        if (apiKey.isEmpty()) return AppResult.Failure(AppError.MissingKey)
+
+        val file = existingFileOrError(entity)
+        val docJobResult = if (file != null) {
+            val bytes = runCatching { file.readBytes() }.getOrNull()
+            if (bytes != null && bytes.isNotEmpty()) {
+                api.translateDocumentBytes(
+                    apiKey = apiKey,
+                    fileName = file.name,
+                    bytes = bytes,
+                    mimeType = entity.mimeType,
+                    sourceLanguageCode = entity.languageCode,
+                    targetLanguageCode = targetLanguageCode,
+                )
+            } else {
+                AppResult.Failure(AppError.BadRequest("Document file is empty"))
+            }
+        } else {
+            AppResult.Failure(AppError.BadRequest("Document file is missing"))
+        }
+
+        val resolvedText = when (docJobResult) {
+            is AppResult.Success -> docJobResult.value.translatedContent
+            is AppResult.Failure -> {
+                val md = entity.markdown?.trim().orEmpty()
+                if (fallbackProvider != null && md.isNotEmpty()) {
+                    when (
+                        val fb = fallbackProvider.translate(
+                            apiKey = apiKey,
+                            text = md,
+                            targetLanguageCode = targetLanguageCode,
+                            sourceLanguageCode = entity.languageCode,
+                        )
+                    ) {
+                        is AppResult.Success -> fb.value.translatedText
+                        is AppResult.Failure -> return docJobResult
+                    }
+                } else {
+                    return docJobResult
+                }
+            }
+        }
+
+        val updated = entity.copy(
+            translatedMarkdown = resolvedText,
+            translatedLanguage = targetLanguageCode,
+            error = null,
+            updatedAt = clock(),
+        )
+        dao.update(updated)
+        return AppResult.Success(updated)
+    }
+
+    /**
+     * Registers a shared audio or video file in Documents without submitting a Document AI parse job.
+     */
+    suspend fun registerSharedMedia(
+        title: String,
+        file: File,
+        mimeType: String,
+        languageOverride: String? = null,
+    ): DocumentEntity {
+        val now = clock()
+        val id = UUID.randomUUID().toString()
+        val language = DocumentAiCatalog.normalizeDocLanguage(
+            languageOverride?.takeIf { it.isNotBlank() } ?: languageProvider(),
+        )
+        val entry = DocumentEntity(
+            id = id,
+            title = title.trim().ifBlank { file.name },
+            mimeType = mimeType,
+            source = DocumentSource.PICKER.name,
+            localPath = file.absolutePath,
+            languageCode = language,
+            outputFormat = DocumentParseFormat.MD.wireValue,
+            status = DocumentStatus.DONE.name,
+            markdown = null,
+            createdAt = now,
+            updatedAt = now,
+        )
+        dao.upsert(entry)
+        return entry
+    }
+
+    /**
+     * Dubs a stored media document via Sarvam Content Studio and returns the resulting job & download URL.
+     */
+    suspend fun dubDocument(
+        id: String,
+        targetLanguageCode: String,
+        dubbingClient: com.dristi.app.domain.content.DubbingClient,
+        outputDir: File? = null,
+    ): AppResult<com.dristi.app.domain.content.DubJobResult> {
+        val entity = dao.getById(id)
+            ?: return AppResult.Failure(AppError.NotFound("Document '$id' not found"))
+        val file = existingFileOrError(entity)
+            ?: return AppResult.Failure(AppError.NotFound("Source media file missing"))
+        val apiKey = apiKeyProvider().trim()
+        if (apiKey.isEmpty()) return AppResult.Failure(AppError.MissingKey)
+        val bytes = runCatching { file.readBytes() }.getOrElse {
+            return AppResult.Failure(AppError.BadRequest("Unable to read media file"))
+        }
+        val destFile = outputDir?.let { dir ->
+            val ext = file.extension.ifBlank { "mp4" }
+            File(dir, "${file.nameWithoutExtension}_dub_${targetLanguageCode.replace("-", "_")}.$ext")
+        }
+        return dubbingClient.dubMedia(
+            apiKey = apiKey,
+            fileName = file.name,
+            bytes = bytes,
+            mimeType = entity.mimeType,
+            sourceLanguageCode = entity.languageCode,
+            targetLanguageCode = targetLanguageCode,
+            destinationFile = destFile,
+        )
+    }
+
+    private fun existingFileOrError(entity: DocumentEntity): File? {
+        val path = entity.localPath ?: return null
+        return File(path).takeIf { it.exists() && it.length() > 0L }
     }
 
     private suspend fun runParsePipeline(entity: DocumentEntity): DocumentEntity {
@@ -125,14 +362,15 @@ class DocumentRepository(
             file = file,
             mimeType = entity.mimeType,
             language = entity.languageCode,
-            idempotencyKey = "parse-${entity.id}",
+            outputFormat = entity.outputFormat,
+            idempotencyKey = "parse-${entity.id}-${entity.outputFormat}",
         )
         val jobId = when (submitRes) {
             is AppResult.Success -> submitRes.value.jobId
             is AppResult.Failure -> {
                 val failed = entity.copy(
                     status = DocumentStatus.FAILED.name,
-                    error = submitRes.error.toString(),
+                    error = formatError(submitRes.error),
                     updatedAt = clock(),
                 )
                 dao.update(failed)
@@ -154,7 +392,7 @@ class DocumentRepository(
             is AppResult.Failure -> {
                 val failed = processing.copy(
                     status = DocumentStatus.FAILED.name,
-                    error = pollRes.error.toString(),
+                    error = formatError(pollRes.error),
                     updatedAt = clock(),
                 )
                 dao.update(failed)
@@ -165,10 +403,10 @@ class DocumentRepository(
         val resultsRes = api.getJobResults(apiKey, jobId)
         return when (resultsRes) {
             is AppResult.Success -> {
-                val (markdown, pages) = api.extractMarkdownFromResults(resultsRes.value)
+                val (content, pages) = api.extractMarkdownFromResults(resultsRes.value)
                 val done = processing.copy(
                     status = DocumentStatus.DONE.name,
-                    markdown = markdown,
+                    markdown = content,
                     pageCount = pages ?: finalStatus.pageCount,
                     error = null,
                     updatedAt = clock(),
@@ -179,12 +417,27 @@ class DocumentRepository(
             is AppResult.Failure -> {
                 val failed = processing.copy(
                     status = DocumentStatus.FAILED.name,
-                    error = resultsRes.error.toString(),
+                    error = formatError(resultsRes.error),
                     updatedAt = clock(),
                 )
                 dao.update(failed)
                 failed
             }
         }
+    }
+
+    private fun formatError(error: AppError): String = when (error) {
+        AppError.MissingKey -> "Missing Sarvam API key — add it in Settings."
+        AppError.InvalidKey -> "Invalid API key (401/403)."
+        AppError.InsufficientCredits -> "Out of Sarvam credits (402). Top up in Dashboard."
+        is AppError.RateLimited -> "Rate limited (429). Please retry shortly."
+        is AppError.BadRequest -> error.requestId?.takeIf { it.isNotBlank() }
+            ?: "Request rejected — check file or language."
+        is AppError.NotFound -> "Not found (404): ${error.model ?: "endpoint/resource"}"
+        is AppError.ServerError -> "Server error (${error.status}): ${error.requestId ?: "try again"}"
+        is AppError.NetworkUnavailable -> "Network error: ${error.cause ?: "offline"}"
+        AppError.Timeout -> "Document job timed out while processing."
+        is AppError.MalformedResponse -> "Unexpected response: ${error.detail ?: "parse error"}"
+        else -> "Document operation failed."
     }
 }

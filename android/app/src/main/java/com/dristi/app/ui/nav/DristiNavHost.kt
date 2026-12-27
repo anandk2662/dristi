@@ -30,6 +30,8 @@ import com.dristi.app.DristiApp
 import com.dristi.app.domain.scheduler.TaskType
 import com.dristi.app.ui.chat.ChatScreen
 import com.dristi.app.ui.chat.ChatViewModel
+import com.dristi.app.ui.documents.DocumentsScreen
+import com.dristi.app.ui.documents.DocumentsViewModel
 import com.dristi.app.ui.lively.LivelyScreen
 import com.dristi.app.ui.lively.LivelySettingsScreen
 import com.dristi.app.ui.lively.LivelySettingsViewModel
@@ -52,11 +54,16 @@ sealed class DristiRoute(val route: String) {
     data object Lively : DristiRoute("lively?conversationId={conversationId}") {
         const val BASE_ROUTE = "lively"
         const val ARG_CONVERSATION_ID = "conversationId"
-        fun createRoute(conversationId: String? = null): String =
-            if (conversationId.isNullOrBlank()) BASE_ROUTE
-            else "$BASE_ROUTE?$ARG_CONVERSATION_ID=${Uri.encode(conversationId)}"
+        fun createRoute(conversationId: String? = null): String {
+            return if (conversationId.isNullOrBlank()) {
+                BASE_ROUTE
+            } else {
+                "$BASE_ROUTE?$ARG_CONVERSATION_ID=${Uri.encode(conversationId)}"
+            }
+        }
     }
     data object LivelySettings : DristiRoute("lively_settings")
+    data object Documents : DristiRoute("documents")
     data object Notes : DristiRoute("notes")
     data object Settings : DristiRoute("settings")
 }
@@ -94,6 +101,10 @@ fun DristiNavHost(
     onConsumeDeepLink: () -> Unit = {},
     deepLinkNoteId: String? = null,
     onConsumeNoteDeepLink: () -> Unit = {},
+    deepLinkOpenLively: Boolean = false,
+    onConsumeLivelyDeepLink: () -> Unit = {},
+    deepLinkSharedMediaUri: Uri? = null,
+    onConsumeSharedMediaUri: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val context = LocalContext.current
@@ -101,6 +112,8 @@ fun DristiNavHost(
 
     var pendingOpenTask by remember { mutableStateOf<Pair<String, TaskType>?>(null) }
     var pendingOpenNoteId by remember { mutableStateOf<String?>(null) }
+    var pendingAttachDocId by remember { mutableStateOf<String?>(null) }
+    var pendingSharedMediaUri by remember { mutableStateOf<Uri?>(null) }
 
     LaunchedEffect(deepLinkTaskId, deepLinkTaskType) {
         if (!deepLinkTaskId.isNullOrBlank()) {
@@ -119,6 +132,25 @@ fun DristiNavHost(
                 launchSingleTop = true
             }
             onConsumeNoteDeepLink()
+        }
+    }
+
+    LaunchedEffect(deepLinkOpenLively) {
+        if (deepLinkOpenLively) {
+            navController.navigate(DristiRoute.Lively.createRoute(null)) {
+                launchSingleTop = true
+            }
+            onConsumeLivelyDeepLink()
+        }
+    }
+
+    LaunchedEffect(deepLinkSharedMediaUri) {
+        if (deepLinkSharedMediaUri != null) {
+            pendingSharedMediaUri = deepLinkSharedMediaUri
+            navController.navigate(DristiRoute.Documents.route) {
+                launchSingleTop = true
+            }
+            onConsumeSharedMediaUri()
         }
     }
 
@@ -161,15 +193,24 @@ fun DristiNavHost(
                     documentPreprocessor = container.documentPreprocessor,
                     taskRepository = container.taskRepository,
                     noteRepository = container.noteRepository,
+                    translationProvider = container.translationProvider,
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            LaunchedEffect(pendingAttachDocId) {
+                val docId = pendingAttachDocId
+                if (!docId.isNullOrBlank()) {
+                    viewModel.attachDocumentById(docId)
+                    pendingAttachDocId = null
+                }
+            }
             val apiKeyProvider: suspend () -> String = remember(container) {
                 { container.settingsRepository.apiKey.first() }
             }
             ChatScreen(
                 uiState = uiState,
                 sttSessionFactory = container.sttClient,
+                dictateEngine = container.sarvamDictateClient,
                 apiKeyProvider = apiKeyProvider,
                 confirmationCoordinator = container.confirmationCoordinator,
                 onInputChange = viewModel::onInputChange,
@@ -187,6 +228,7 @@ fun DristiNavHost(
                     navController.safeNavigate(DristiRoute.Lively.createRoute(id))
                 },
                 onOpenNotes = { navController.safeNavigate(DristiRoute.Notes.route) },
+                onOpenDocuments = { navController.safeNavigate(DristiRoute.Documents.route) },
                 onOpenSettings = { navController.safeNavigate(DristiRoute.Settings.route) },
                 onAttachDocumentUri = viewModel::attachDocumentFromUri,
                 onAttachDocumentById = viewModel::attachDocumentById,
@@ -199,6 +241,12 @@ fun DristiNavHost(
                 onDismissDictationError = viewModel::dismissDictationError,
                 onMicPermissionDenied = viewModel::onMicPermissionDenied,
                 onDismissMicPermissionBanner = viewModel::dismissMicPermissionBanner,
+                onSetChatVoiceLanguage = viewModel::setChatVoiceLanguage,
+                onSetChatVoiceLanguageLocked = viewModel::setChatVoiceLanguageLocked,
+                onSetChatVoiceModel = viewModel::setChatVoiceModel,
+                onSetChatVoiceSpeaker = viewModel::setChatVoiceSpeaker,
+                onResetChatVoiceSettings = viewModel::resetChatVoiceSettings,
+                onTranslateMessage = viewModel::translateMessage,
             )
         }
 
@@ -228,6 +276,7 @@ fun DristiNavHost(
                     permissionChecker = container.permissionChecker,
                     noteRepository = container.noteRepository,
                     reminderScheduler = container.reminderScheduler,
+                    appContext = context,
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -248,6 +297,8 @@ fun DristiNavHost(
                 onRefreshUpcoming = viewModel::refreshUpcomingEvents,
                 onDismissDeviceItem = { item -> viewModel.dismissOrDeleteDeviceItem(context, item) },
                 onOpenClockForItem = { item -> viewModel.openClockForItem(context, item) },
+                onOpenSystemAlarms = { viewModel.openSystemAlarms(context) },
+                onOpenSystemTimers = { viewModel.openSystemTimers(context) },
                 onOpenCalendarEvent = { event ->
                     val intent = viewModel.buildOpenEventIntent(event)
                     if (intent != null && intent.resolveActivity(context.packageManager) != null) {
@@ -266,6 +317,48 @@ fun DristiNavHost(
             )
         }
 
+        composable(DristiRoute.Documents.route) {
+            val viewModel: DocumentsViewModel = viewModel(
+                factory = DocumentsViewModel.Factory(
+                    documentRepository = container.documentRepository,
+                    documentPreprocessor = container.documentPreprocessor,
+                    translationProvider = container.translationProvider,
+                    dubbingClient = container.contentStudioClient,
+                    dubOutputDir = java.io.File(context.applicationContext.filesDir, "dubbed"),
+                ),
+            )
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            LaunchedEffect(pendingSharedMediaUri) {
+                val uri = pendingSharedMediaUri
+                if (uri != null) {
+                    viewModel.ingestSharedMedia(uri)
+                    pendingSharedMediaUri = null
+                }
+            }
+            DocumentsScreen(
+                uiState = uiState,
+                onUploadDocument = viewModel::uploadDocument,
+                onScanBitmap = viewModel::scanDocumentBitmap,
+                onRetryDocument = viewModel::retryDocument,
+                onDeleteDocument = viewModel::deleteDocument,
+                onExtractFields = viewModel::extractFields,
+                onClassifyDocument = viewModel::classifyDocument,
+                onSplitDocument = viewModel::splitDocument,
+                onTranslateDocument = viewModel::translateDocument,
+                onDubDocument = viewModel::dubDocument,
+                onClearDubResult = viewModel::clearDubResultMessage,
+                parseExtractedFields = viewModel::parseExtractedFields,
+                parseClassifyResult = viewModel::parseClassifyResult,
+                parseSplitResult = viewModel::parseSplitResult,
+                onAskAboutDocument = { docId ->
+                    pendingAttachDocId = docId
+                    navController.safePopToChat()
+                },
+                onClearError = viewModel::clearError,
+                onBackClick = { navController.safePopBackStack() },
+            )
+        }
+
         composable(DristiRoute.Notes.route) {
             val viewModel: NotesViewModel = viewModel(
                 factory = NotesViewModel.Factory(
@@ -275,9 +368,38 @@ fun DristiNavHost(
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val noteSttEngine by container.settingsRepository.sttEngine.collectAsStateWithLifecycle(
+                initialValue = com.dristi.app.domain.lively.SttEngine.ANDROID_ON_DEVICE,
+            )
+            val noteLanguage by container.settingsRepository.languageCode.collectAsStateWithLifecycle(
+                initialValue = com.dristi.app.data.settings.SettingsRepository.DEFAULT_LANGUAGE,
+            )
+            val noteApiKeyProvider: suspend () -> String = remember(container) {
+                { container.settingsRepository.apiKey.first() }
+            }
             NotesScreen(
                 uiState = uiState,
                 initialOpenNoteId = pendingOpenNoteId,
+                sttEngine = noteSttEngine,
+                languageCode = noteLanguage,
+                sttSessionFactory = container.sttClient,
+                dictateEngine = container.sarvamDictateClient,
+                apiKeyProvider = noteApiKeyProvider,
+                onTranslateText = { text, targetLang ->
+                    val key = container.settingsRepository.apiKey.first().trim()
+                    if (key.isEmpty()) {
+                        null
+                    } else {
+                        val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            container.translationProvider.translate(
+                                apiKey = key,
+                                text = text,
+                                targetLanguageCode = targetLang,
+                            )
+                        }
+                        (res as? com.dristi.app.core.error.AppResult.Success)?.value?.translatedText
+                    }
+                },
                 onSaveNote = viewModel::saveNote,
                 onDeleteNote = viewModel::deleteNote,
                 onClearFormError = viewModel::clearFormError,
@@ -306,6 +428,8 @@ fun DristiNavHost(
                     settingsRepository = container.settingsRepository,
                     voiceSessionManager = container.voiceSessionManager,
                     localPreviewPlayer = container.localVoicePreviewPlayer,
+                    visionClient = container.sarvamVisionClient,
+                    screenCaptureManager = container.screenCaptureManager,
                     initialConversationId = conversationId,
                 ),
             )
@@ -316,7 +440,19 @@ fun DristiNavHost(
                 onStopSession = viewModel::stopSession,
                 onToggleLiveText = viewModel::toggleLiveText,
                 onSetVideoEnabled = viewModel::setVideoEnabled,
+                onSelectMediaMode = viewModel::selectMediaMode,
+                onFlipCamera = viewModel::flipCamera,
+                onRegisterCameraSnapshot = viewModel::registerCameraSnapshotProvider,
+                onStartScreenShare = viewModel::startScreenShare,
+                onScreenShareCancelled = viewModel::onScreenShareCancelled,
+                onPhotoSelected = viewModel::onPhotoSelected,
+                onSelectVisionModel = viewModel::selectVisionModel,
+                onVisionPromptChange = viewModel::onVisionPromptChange,
+                onAskVisionNow = viewModel::askVisionNow,
+                onClearVisionError = viewModel::clearVisionError,
                 onSelectSpeaker = viewModel::selectSpeaker,
+                onSelectLanguage = viewModel::selectLanguage,
+                onSetLanguageLocked = viewModel::setLanguageLocked,
                 onPreviewSpeaker = viewModel::previewSpeaker,
                 onStopPreview = viewModel::stopPreview,
                 onMicPermissionDenied = viewModel::onMicPermissionDenied,
@@ -370,6 +506,8 @@ fun DristiNavHost(
                     settingsRepository = container.settingsRepository,
                     connectionTester = container.apiConnectionTester,
                     usageStatsStore = container.usageStatsStore,
+                    voiceCloneClient = container.voiceCloneClient,
+                    audioRecorder = container.audioRecorder,
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -392,6 +530,13 @@ fun DristiNavHost(
                 onBackClick = { navController.safePopBackStack() },
                 onTestConnectionClick = { viewModel.testConnection(context) },
                 onResetUsageStats = viewModel::resetUsageStats,
+                onTogglePrismRouter = viewModel::setPrismRouterEnabled,
+                onToggleMayuraDisplayText = viewModel::setMayuraDisplayText,
+                onStartVoiceCloneRecording = viewModel::startVoiceSampleRecording,
+                onStopAndCloneVoice = viewModel::stopAndCloneVoice,
+                onClearClonedVoice = viewModel::clearClonedVoice,
+                onSaveVoiceAgentsConfig = viewModel::saveVoiceAgentsConfig,
+                onSaveCoworkAgentId = viewModel::saveCoworkAgentId,
             )
         }
     }

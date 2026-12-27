@@ -36,6 +36,7 @@ data class VoiceSettings(
     val ttsSpeaker: String = SarvamVoiceConfig.DEFAULT_TTS_SPEAKER,
     val languageCode: String = SettingsRepository.DEFAULT_LANGUAGE,
     val autoDetectLanguage: Boolean = true,
+    val languageLocked: Boolean = false,
     val outputMode: VoiceOutputMode = VoiceOutputMode.NATIVE,
     val sttMode: SttMode = SttMode.TRANSCRIBE,
     val ttsPace: Float = SarvamVoiceConfig.DEFAULT_TTS_PACE,
@@ -50,7 +51,29 @@ data class VoiceSettings(
     val cropMode: LivelyCropMode = LivelyCropMode.USER_DRIVEN,
     val livelyLiveTextEnabled: Boolean = true,
     val livelyVideoEnabled: Boolean = false,
+    val mayuraDisplayText: Boolean = false,
+    val clonedVoiceId: String = "",
 )
+
+data class VoiceAgentsConfig(
+    val apiKey: String = "",
+    val orgId: String = "",
+    val workspaceId: String = "",
+    val appId: String = "",
+    val appVersion: String = "1",
+    val connectionId: String = "",
+    val agentPhoneNumber: String = "",
+    val userPhoneNumber: String = "",
+) {
+    val isConfigured: Boolean
+        get() = apiKey.isNotBlank() &&
+            orgId.isNotBlank() &&
+            workspaceId.isNotBlank() &&
+            appId.isNotBlank() &&
+            connectionId.isNotBlank() &&
+            agentPhoneNumber.isNotBlank() &&
+            userPhoneNumber.isNotBlank()
+}
 
 class SettingsRepository(
     private val context: Context,
@@ -66,6 +89,7 @@ class SettingsRepository(
     private val keyTtsModel = stringPreferencesKey("tts_model")
     private val keyTtsSpeaker = stringPreferencesKey("tts_speaker")
     private val keyAutoDetectLang = booleanPreferencesKey("voice_auto_detect_lang")
+    private val keyLanguageLocked = booleanPreferencesKey("voice_language_locked")
     private val keyOutputMode = stringPreferencesKey("voice_output_mode")
     private val keySttMode = stringPreferencesKey("lively_stt_mode")
     private val keyTtsPace = floatPreferencesKey("tts_pace")
@@ -80,6 +104,18 @@ class SettingsRepository(
     private val keyCropMode = stringPreferencesKey("lively_crop_mode")
     private val keyLivelyLiveText = booleanPreferencesKey("lively_live_text_enabled")
     private val keyLivelyVideo = booleanPreferencesKey("lively_video_enabled")
+    private val keyPrismRouterEnabled = booleanPreferencesKey("prism_router_enabled")
+    private val keyMayuraDisplayText = booleanPreferencesKey("mayura_display_text")
+    private val keyClonedVoiceId = stringPreferencesKey("cloned_voice_id")
+    private val keyVaApiKey = stringPreferencesKey("voice_agents_api_key")
+    private val keyVaOrgId = stringPreferencesKey("voice_agents_org_id")
+    private val keyVaWorkspaceId = stringPreferencesKey("voice_agents_workspace_id")
+    private val keyVaAppId = stringPreferencesKey("voice_agents_app_id")
+    private val keyVaAppVersion = stringPreferencesKey("voice_agents_app_version")
+    private val keyVaConnectionId = stringPreferencesKey("voice_agents_connection_id")
+    private val keyVaAgentPhone = stringPreferencesKey("voice_agents_agent_phone")
+    private val keyVaUserPhone = stringPreferencesKey("voice_agents_number")
+    private val keyCoworkAgentId = stringPreferencesKey("cowork_agent_id")
 
     /** Checks whether a key is stored without decrypting it. */
     val hasApiKey: Flow<Boolean> = context.settingsDataStore.data.map { prefs ->
@@ -122,6 +158,36 @@ class SettingsRepository(
             ?: SttEngine.ANDROID_ON_DEVICE
     }
 
+    val prismRouterEnabled: Flow<Boolean> = context.settingsDataStore.data.map { prefs ->
+        prefs[keyPrismRouterEnabled] ?: true
+    }
+
+    val mayuraDisplayText: Flow<Boolean> = context.settingsDataStore.data.map { prefs ->
+        prefs[keyMayuraDisplayText] ?: false
+    }
+
+    val clonedVoiceId: Flow<String> = context.settingsDataStore.data.map { prefs ->
+        prefs[keyClonedVoiceId].orEmpty()
+    }
+
+    val coworkAgentId: Flow<String> = context.settingsDataStore.data.map { prefs ->
+        prefs[keyCoworkAgentId].orEmpty()
+    }
+
+    val voiceAgentsConfig: Flow<VoiceAgentsConfig> = context.settingsDataStore.data.map { prefs ->
+        val rawVaKey = prefs[keyVaApiKey].orEmpty()
+        VoiceAgentsConfig(
+            apiKey = if (rawVaKey.isNotEmpty()) decryptAndScheduleMigration(rawVaKey) else "",
+            orgId = prefs[keyVaOrgId].orEmpty(),
+            workspaceId = prefs[keyVaWorkspaceId].orEmpty(),
+            appId = prefs[keyVaAppId].orEmpty(),
+            appVersion = prefs[keyVaAppVersion]?.ifBlank { "1" } ?: "1",
+            connectionId = prefs[keyVaConnectionId].orEmpty(),
+            agentPhoneNumber = prefs[keyVaAgentPhone].orEmpty(),
+            userPhoneNumber = prefs[keyVaUserPhone].orEmpty(),
+        )
+    }
+
     val voiceSettings: Flow<VoiceSettings> = context.settingsDataStore.data.map { prefs ->
         val savedTtsModel = prefs[keyTtsModel]?.takeIf { id ->
             SarvamVoiceConfig.SUPPORTED_TTS_MODELS.any { it.id == id }
@@ -153,6 +219,7 @@ class SettingsRepository(
             languageCode = prefs[keyLanguageCode]?.takeIf { it in SUPPORTED_LANGUAGE_CODES }
                 ?: DEFAULT_LANGUAGE,
             autoDetectLanguage = prefs[keyAutoDetectLang] ?: true,
+            languageLocked = prefs[keyLanguageLocked] ?: false,
             outputMode = savedOutputMode,
             sttMode = savedSttMode,
             ttsPace = (prefs[keyTtsPace] ?: SarvamVoiceConfig.DEFAULT_TTS_PACE)
@@ -171,6 +238,8 @@ class SettingsRepository(
             cropMode = savedCropMode,
             livelyLiveTextEnabled = prefs[keyLivelyLiveText] ?: true,
             livelyVideoEnabled = prefs[keyLivelyVideo] ?: false,
+            mayuraDisplayText = prefs[keyMayuraDisplayText] ?: false,
+            clonedVoiceId = prefs[keyClonedVoiceId].orEmpty(),
         )
     }
 
@@ -257,6 +326,16 @@ class SettingsRepository(
     suspend fun setAutoDetectLanguage(enabled: Boolean) {
         context.settingsDataStore.edit { prefs ->
             prefs[keyAutoDetectLang] = enabled
+            if (enabled) {
+                prefs[keyLanguageLocked] = false
+            }
+        }
+    }
+
+    suspend fun setLanguageLocked(locked: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[keyLanguageLocked] = locked
+            prefs[keyAutoDetectLang] = !locked
         }
     }
 
@@ -367,6 +446,46 @@ class SettingsRepository(
     suspend fun setSttMode(mode: SttMode) {
         context.settingsDataStore.edit { prefs ->
             prefs[keySttMode] = mode.name
+        }
+    }
+
+    suspend fun setPrismRouterEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[keyPrismRouterEnabled] = enabled
+        }
+    }
+
+    suspend fun setMayuraDisplayText(enabled: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[keyMayuraDisplayText] = enabled
+        }
+    }
+
+    suspend fun setClonedVoiceId(voiceId: String) {
+        context.settingsDataStore.edit { prefs ->
+            val trimmed = voiceId.trim()
+            if (trimmed.isEmpty()) prefs.remove(keyClonedVoiceId) else prefs[keyClonedVoiceId] = trimmed
+        }
+    }
+
+    suspend fun setCoworkAgentId(agentId: String) {
+        context.settingsDataStore.edit { prefs ->
+            val trimmed = agentId.trim()
+            if (trimmed.isEmpty()) prefs.remove(keyCoworkAgentId) else prefs[keyCoworkAgentId] = trimmed
+        }
+    }
+
+    suspend fun saveVoiceAgentsConfig(config: VoiceAgentsConfig) {
+        val encryptedKey = if (config.apiKey.isNotBlank()) apiKeyCipher.encrypt(config.apiKey.trim()) else ""
+        context.settingsDataStore.edit { prefs ->
+            if (encryptedKey.isNotEmpty()) prefs[keyVaApiKey] = encryptedKey else prefs.remove(keyVaApiKey)
+            prefs[keyVaOrgId] = config.orgId.trim()
+            prefs[keyVaWorkspaceId] = config.workspaceId.trim()
+            prefs[keyVaAppId] = config.appId.trim()
+            prefs[keyVaAppVersion] = config.appVersion.trim().ifEmpty { "1" }
+            prefs[keyVaConnectionId] = config.connectionId.trim()
+            prefs[keyVaAgentPhone] = config.agentPhoneNumber.trim()
+            prefs[keyVaUserPhone] = config.userPhoneNumber.trim()
         }
     }
 

@@ -12,29 +12,36 @@ import android.speech.SpeechRecognizer
 import com.dristi.app.R
 import com.dristi.app.core.error.toUserMessage
 import com.dristi.app.core.log.Log
+import com.dristi.app.data.voice.SarvamDictateClient
 import com.dristi.app.data.voice.SarvamVoiceConfig
 import com.dristi.app.data.voice.SttEvent
 import com.dristi.app.data.voice.SttSession
 import com.dristi.app.data.voice.SttSessionFactory
 import com.dristi.app.domain.lively.SttEngine
+import com.dristi.app.domain.voice.DictationEngine
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * One-shot dictation controller for the Chat composer mic button.
+ * One-shot dictation controller for the Chat composer mic button and Note editor.
  *
  * - [SttEngine.ANDROID_ON_DEVICE]: prefers `SpeechRecognizer.createOnDeviceSpeechRecognizer` (API 31+),
  *   falling back to the default system recognizer when on-device recognition is unavailable.
  * - [SttEngine.GOOGLE]: uses the default Android / Google `SpeechRecognizer`.
  * - [SttEngine.SARVAM]: opt-in single-utterance capture via Saaras v4 realtime WebSocket.
+ * - [SttEngine.SARVAM_DICTATE]: opt-in clip dictation via Sarvam Dictate (`/v2/dictate`).
  */
 class OneShotDictation(
     context: Context,
     private val sttSessionFactory: SttSessionFactory? = null,
+    private val dictateEngine: DictationEngine? = null,
     private val apiKeyProvider: (suspend () -> String)? = null,
 ) {
     private val appContext = context.applicationContext
@@ -45,6 +52,9 @@ class OneShotDictation(
     private var sarvamJob: Job? = null
     private var sarvamSession: SttSession? = null
     private var sarvamRecorder: AudioRecorder? = null
+    private var dictateJob: Job? = null
+    private var dictateRecorder: AudioRecorder? = null
+    private val dictateStopAndSubmit = AtomicBoolean(false)
 
     fun start(
         engine: SttEngine,
@@ -75,10 +85,20 @@ class OneShotDictation(
                 onError = onError,
                 onFinished = onFinished,
             )
+            SttEngine.SARVAM_DICTATE -> startSarvamDictate(
+                languageCode = languageCode,
+                onResult = onResult,
+                onError = onError,
+                onFinished = onFinished,
+            )
         }
     }
 
-    fun stop() {
+    /**
+     * Stops active dictation. For [SttEngine.SARVAM_DICTATE], tapping stop while recording
+     * flushes the captured audio buffer and submits it for transcription rather than discarding it.
+     */
+    fun stop(submitPending: Boolean = true) {
         mainHandler.post {
             runCatching { speechRecognizer?.stopListening() }
             runCatching { speechRecognizer?.cancel() }
@@ -86,10 +106,17 @@ class OneShotDictation(
             speechRecognizer = null
         }
         stopSarvam()
+        if (submitPending && dictateRecorder != null) {
+            dictateStopAndSubmit.set(true)
+            dictateRecorder?.stop()
+            dictateRecorder = null
+        } else {
+            stopDictate()
+        }
     }
 
     fun release() {
-        stop()
+        stop(submitPending = false)
     }
 
     private fun startAndroidRecognizer(
@@ -304,6 +331,133 @@ class OneShotDictation(
         }
     }
 
+    private fun startSarvamDictate(
+        languageCode: String,
+        onResult: (String) -> Unit,
+        onError: (String) -> Unit,
+        onFinished: () -> Unit,
+    ) {
+        val engine = dictateEngine
+        val keyProvider = apiKeyProvider
+        if (engine == null || keyProvider == null) {
+            mainHandler.post {
+                onError(appContext.getString(R.string.dictation_unavailable))
+                onFinished()
+            }
+            return
+        }
+
+        dictateStopAndSubmit.set(false)
+        val pcmBuffer = ByteArrayOutputStream()
+        val maxPcmBytes = (SarvamDictateClient.MAX_CLIP_BYTES - 44).coerceAtLeast(16_000)
+
+        dictateJob = scope.launch {
+            var recorderError: String? = null
+            try {
+                val apiKey = keyProvider().trim()
+                if (apiKey.isEmpty()) {
+                    mainHandler.post {
+                        onError(appContext.getString(R.string.err_missing_key))
+                        onFinished()
+                    }
+                    return@launch
+                }
+
+                val recorder = AudioRecorder()
+                dictateRecorder = recorder
+                val started = recorder.start(
+                    scope = this,
+                    useEchoCancellation = false,
+                    onChunk = { chunk ->
+                        synchronized(pcmBuffer) {
+                            if (pcmBuffer.size() + chunk.size <= maxPcmBytes) {
+                                pcmBuffer.write(chunk)
+                            } else {
+                                dictateStopAndSubmit.set(true)
+                                recorder.stop()
+                            }
+                        }
+                    },
+                    onError = { err ->
+                        recorderError = err.toUserMessage(appContext)
+                        dictateStopAndSubmit.set(false)
+                        recorder.stop()
+                    },
+                )
+                if (!started) {
+                    mainHandler.post {
+                        onError(appContext.getString(R.string.err_audio_record_generic))
+                        onFinished()
+                    }
+                    return@launch
+                }
+
+                val deadlineMs = System.currentTimeMillis() + SarvamDictateClient.MAX_CLIP_DURATION_MS
+                while (!dictateStopAndSubmit.get() && recorderError == null && System.currentTimeMillis() < deadlineMs) {
+                    delay(80L)
+                }
+
+                recorder.stop()
+                dictateRecorder = null
+
+                if (recorderError != null) {
+                    mainHandler.post {
+                        onError(recorderError)
+                        onFinished()
+                    }
+                    return@launch
+                }
+
+                val rawPcm = synchronized(pcmBuffer) { pcmBuffer.toByteArray() }
+                if (rawPcm.size < 1600) {
+                    mainHandler.post {
+                        onError(appContext.getString(R.string.dictation_no_speech))
+                        onFinished()
+                    }
+                    return@launch
+                }
+
+                val wavBytes = WavEncoder.encodePcm16Mono(
+                    pcmBytes = rawPcm,
+                    sampleRate = SarvamVoiceConfig.STT_SAMPLE_RATE,
+                )
+                val result = engine.transcribeClip(
+                    apiKey = apiKey,
+                    audioBytes = wavBytes,
+                    languageCode = languageCode.ifBlank { "auto" },
+                )
+                mainHandler.post {
+                    when (result) {
+                        is com.dristi.app.core.error.AppResult.Success -> {
+                            val text = result.value.text.trim()
+                            if (text.isNotEmpty()) {
+                                onResult(text)
+                            } else {
+                                onError(appContext.getString(R.string.dictation_no_speech))
+                            }
+                        }
+                        is com.dristi.app.core.error.AppResult.Failure -> {
+                            onError(result.error.toUserMessage(appContext))
+                        }
+                    }
+                    onFinished()
+                }
+            } catch (_: CancellationException) {
+                // Cancelled explicitly.
+            } catch (e: Exception) {
+                Log.w(TAG, "Sarvam Dictate failed: ${e.message}")
+                mainHandler.post {
+                    onError(e.message ?: appContext.getString(R.string.dictation_unavailable))
+                    onFinished()
+                }
+            } finally {
+                dictateRecorder?.stop()
+                dictateRecorder = null
+                dictateStopAndSubmit.set(false)
+            }
+        }
+    }
+
     private fun stopSarvam() {
         sarvamJob?.cancel()
         sarvamJob = null
@@ -315,6 +469,14 @@ class OneShotDictation(
         sarvamRecorder = null
         sarvamSession?.close()
         sarvamSession = null
+    }
+
+    private fun stopDictate() {
+        dictateStopAndSubmit.set(false)
+        dictateJob?.cancel()
+        dictateJob = null
+        dictateRecorder?.stop()
+        dictateRecorder = null
     }
 
     companion object {

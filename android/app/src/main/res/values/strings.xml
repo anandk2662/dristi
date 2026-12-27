@@ -508,7 +508,7 @@
 
     <!-- Phase D: On this device -->
     <string name="device_items_title">On this device</string>
-    <string name="device_items_empty">No active device items set by Dristi.</string>
+    <string name="device_items_empty">No active reminders or calendar events set by Dristi.</string>
     <string name="device_item_kind_alarm">Alarm</string>
     <string name="device_item_kind_timer">Timer</string>
     <string name="device_item_kind_calendar">Event</string>
@@ -516,8 +516,95 @@
     <string name="device_item_action_dismiss">Dismiss</string>
     <string name="device_item_action_delete">Delete</string>
     <string name="device_item_action_open_clock">Open Clock</string>
+    <string name="clock_action_channel_name">Clock actions</string>
+    <string name="clock_action_channel_desc">Tap-to-open prompts when a background task needs the system Clock app.</string>
+    <string name="system_clock_title">System Clock</string>
+    <string name="system_clock_next_alarm">Next alarm: %1$s</string>
+    <string name="system_clock_no_alarm">No system alarm scheduled</string>
+    <string name="system_clock_alarms_btn">Alarms</string>
+    <string name="system_clock_timers_btn">Timers</string>
+    <string name="scheduled_online_hint">Requires internet &amp; LLM</string>
+    <string name="scheduled_offline_hint">Runs locally on Android — no internet or LLM</string>
     <string name="cd_lively_change_voice">Change voice</string>
     <string name="lively_voice_picker_title">Choose voice</string>
     <string name="lively_voice_preview">Preview</string>
     <string name="lively_voice_stop_preview">Stop preview</string>
+
+    <!-- Phase E: Voice Language, Lock, Per-Chat Override & Foreground Service -->
+    <string name="perm_category_voice">Voice</string>
+    <string name="perm_tool_voice_control_title">Voice &amp; language control</string>
+    <string name="perm_tool_voice_control_desc">Let Dristi inspect or change spoken language, voice model, and speaker</string>
+
+    <string name="cd_lively_language_chip">Voice language</string>
+    <string name="lively_lang_chip_auto">Auto · %1$s</string>
+    <string name="lively_lang_chip_locked">%1$s</string>
+    <string name="lively_lang_sheet_title">Voice language</string>
+    <string name="lively_lang_auto_detect">Auto-detect</string>
+    <string name="lively_lang_auto_detect_desc">Automatically follows the language you speak</string>
+    <string name="lively_lang_lock_toggle">Lock language</string>
+    <string name="lively_lang_lock_toggle_desc">Pin replies and recognition to this language</string>
+    <string name="lively_lang_locked_hint">Language locked to %1$s — say \'switch to %2$s\' or tap to change.</string>
+    <string name="lively_lang_open_settings">Lively settings</string>
+
+    <string name="lively_model_languages_fmt">Languages: %1$s</string>
+    <string name="lively_settings_video_model_coming_soon">Video models are coming soon and do not need manual setup.</string>
+    <string name="settings_voice_llm_conversations">Sarvam 105B Conversations (recommended)</string>
+    <string name="settings_voice_llm_standard">Sarvam 105B</string>
+
+    <string name="chat_menu_voice">Voice for this chat</string>
+    <string name="chat_voice_sheet_title">Voice for this chat</string>
+    <string name="chat_voice_use_global">Use global default</string>
+    <string name="chat_voice_using_custom">Custom voice override for this chat</string>
+    <string name="chat_voice_using_global">Inheriting global Lively defaults</string>
+    <string name="chat_voice_model_label">TTS model</string>
+    <string name="chat_voice_speaker_label">Speaker</string>
+    <string name="chat_voice_language_label">Language</string>
+    <string name="chat_voice_global_tag">Global</string>
+    <string name="chat_voice_new_chat_note">Send a message first to customize voice for this chat.</string>
+
+    <string name="lively_fgs_channel_name">Lively voice session</string>
+    <string name="lively_fgs_notification_title">Lively is listening</string>
+    <string name="lively_fgs_notification_paused">Lively is paused</string>
+    <string name="lively_fgs_notification_text">Tap to return to Lively</string>
+    <string name="lively_fgs_action_stop">Stop</string>
+
+    <!-- Phase F: Prism Router & Dictate -->
+    <string name="dictation_engine_sarvam_dictate">Sarvam Dictate (polished)</string>
+    <string name="settings_section_ai_services">AI &amp; Services</string>
+    <string name="settings_prism_router_title">Fast router (Prism)</string>
+    <string name="settings_prism_router_desc">Filters tool schemas per message for faster, cheaper responses. Falls back automatically on error.</string>
+    <string name="notes_dictate_cd">Dictate note</string>
+    <string name="notes_dictating">Listening…</string>
+
+    <!-- Phase F: Services Permissions -->
+    <string name="perm_category_services">Services</string>
+    <string name="perm_tool_translate_text_title">Translate text &amp; documents</string>
+    <string name="perm_tool_translate_text_desc">Let background AI tasks translate text and documents with Sarvam Translate / Mayura</string>
+    <string name="perm_tool_content_dub_title">Dub audio &amp; video</string>
+    <string name="perm_tool_content_dub_desc">Let background AI tasks dub media via Sarvam Content Studio</string>
+    <string name="perm_tool_voice_agents_call_title">Place outbound call</string>
+    <string name="perm_tool_voice_agents_call_desc">Let Dristi trigger a Voice Agents phone call to your number</string>
+    <string name="perm_tool_work_research_title">Deep research (Cowork)</string>
+    <string name="perm_tool_work_research_desc">Let Dristi run background research briefs via Sarvam Cowork and save results to Notes</string>
+
+    <!-- Phase F: Translate & Document AI Translate -->
+    <string name="settings_mayura_display_title">Use Mayura for display text</string>
+    <string name="settings_mayura_display_desc">Translate Lively voice text into English/romanized display text using Mayura</string>
+    <string name="chat_translate_action">Translate to…</string>
+    <string name="chat_translate_sheet_title">Translate message</string>
+    <string name="notes_translate_action">Translate</string>
+    <string name="documents_translate_action">Translate</string>
+    <string name="documents_dub_action">Dub to…</string>
+
+    <!-- Phase F: Voice Clone, Voice Agents, Cowork -->
+    <string name="settings_my_voice_title">My voice (Clone)</string>
+    <string name="settings_my_voice_desc">Record a 10–15s sample to clone your voice for TTS</string>
+    <string name="settings_my_voice_record">Record sample</string>
+    <string name="settings_my_voice_stop">Stop &amp; clone</string>
+    <string name="settings_my_voice_clear">Remove cloned voice</string>
+    <string name="settings_voice_agents_title">Voice Agents (Call me)</string>
+    <string name="settings_voice_agents_desc">Configure outbound telephony org, workspace, app, connection, and phone numbers</string>
+    <string name="settings_cowork_title">Cowork (Deep work)</string>
+    <string name="settings_cowork_desc">Configure Managed Agent ID for background research tasks</string>
+    <string name="action_configure">Configure</string>
 </resources>

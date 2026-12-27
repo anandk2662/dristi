@@ -42,6 +42,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -98,10 +99,24 @@ fun SettingsScreen(
     onBackClick: () -> Unit,
     onTestConnectionClick: () -> Unit = {},
     onResetUsageStats: () -> Unit = {},
+    onTogglePrismRouter: (Boolean) -> Unit = {},
+    onToggleMayuraDisplayText: (Boolean) -> Unit = {},
+    onStartVoiceCloneRecording: () -> Unit = {},
+    onStopAndCloneVoice: () -> Unit = {},
+    onClearClonedVoice: () -> Unit = {},
+    onSaveVoiceAgentsConfig: (com.dristi.app.data.settings.VoiceAgentsConfig) -> Unit = {},
+    onSaveCoworkAgentId: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    var showVoiceAgentsDialog by remember { mutableStateOf(false) }
+    var showCoworkDialog by remember { mutableStateOf(false) }
+    val micPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) onStartVoiceCloneRecording()
+    }
 
     var showProfileSheet by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
@@ -298,6 +313,164 @@ fun SettingsScreen(
                         modifier = Modifier.size(20.dp),
                     )
                 }
+            }
+
+            // 3b-2. "AI & Services" (Phase F)
+            SettingsSection(title = stringResource(R.string.settings_section_ai_services)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 60.dp)
+                        .clickable(role = Role.Switch) { onTogglePrismRouter(!uiState.prismRouterEnabled) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_prism_router_title),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_prism_router_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = uiState.prismRouterEnabled,
+                        onCheckedChange = onTogglePrismRouter,
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 60.dp)
+                        .clickable(role = Role.Switch) { onToggleMayuraDisplayText(!uiState.mayuraDisplayText) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_mayura_display_title),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_mayura_display_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = uiState.mayuraDisplayText,
+                        onCheckedChange = onToggleMayuraDisplayText,
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_my_voice_title),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = if (uiState.clonedVoiceId.isNotBlank()) {
+                            "Active voice ID: ${uiState.clonedVoiceId.take(16)}…"
+                        } else {
+                            stringResource(R.string.settings_my_voice_desc)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    uiState.voiceCloneStatus?.let { status ->
+                        Text(
+                            text = status,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (uiState.voiceCloneIsError) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                        )
+                    }
+                    if (uiState.isRecordingVoiceSample) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            val secs = uiState.recordingSeconds.coerceIn(0, 15)
+                            Text(
+                                text = String.format(
+                                    java.util.Locale.US,
+                                    "Recording %02d:%02d / 00:15 (min 5s clear speech)",
+                                    secs / 60,
+                                    secs % 60,
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { uiState.recordingLevel.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().height(6.dp),
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            enabled = !uiState.isCloningVoice,
+                            onClick = {
+                                if (uiState.isRecordingVoiceSample) {
+                                    onStopAndCloneVoice()
+                                } else {
+                                    val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                                        context,
+                                        android.Manifest.permission.RECORD_AUDIO,
+                                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        onStartVoiceCloneRecording()
+                                    } else {
+                                        micPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                                    }
+                                }
+                            },
+                        ) {
+                            Text(
+                                when {
+                                    uiState.isCloningVoice -> "Cloning…"
+                                    uiState.isRecordingVoiceSample -> stringResource(R.string.settings_my_voice_stop)
+                                    else -> stringResource(R.string.settings_my_voice_record)
+                                },
+                            )
+                        }
+                        if (uiState.clonedVoiceId.isNotBlank() && !uiState.isRecordingVoiceSample) {
+                            OutlinedButton(onClick = onClearClonedVoice) {
+                                Text(stringResource(R.string.settings_my_voice_clear))
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsRow(
+                    leadingPainter = painterResource(R.drawable.ic_tune),
+                    label = stringResource(R.string.settings_voice_agents_title),
+                    value = if (uiState.voiceAgentsConfig.isConfigured) "Configured" else "Not set",
+                    onClick = { showVoiceAgentsDialog = true },
+                    trailingIcon = painterResource(R.drawable.ic_chevron_right),
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsRow(
+                    leadingPainter = painterResource(R.drawable.ic_tune),
+                    label = stringResource(R.string.settings_cowork_title),
+                    value = uiState.coworkAgentId.ifBlank { "Not set" },
+                    onClick = { showCoworkDialog = true },
+                    trailingIcon = painterResource(R.drawable.ic_chevron_right),
+                )
             }
 
             // 3c. "Credits & Usage"
@@ -692,6 +865,102 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = { showLanguageDialog = false }) {
                     Text(stringResource(R.string.action_close))
+                }
+            },
+        )
+    }
+
+    if (showVoiceAgentsDialog) {
+        var vaApiKey by remember(uiState.voiceAgentsConfig) { mutableStateOf(uiState.voiceAgentsConfig.apiKey) }
+        var vaOrgId by remember(uiState.voiceAgentsConfig) { mutableStateOf(uiState.voiceAgentsConfig.orgId) }
+        var vaWorkspaceId by remember(uiState.voiceAgentsConfig) { mutableStateOf(uiState.voiceAgentsConfig.workspaceId) }
+        var vaAppId by remember(uiState.voiceAgentsConfig) { mutableStateOf(uiState.voiceAgentsConfig.appId) }
+        var vaAppVersion by remember(uiState.voiceAgentsConfig) { mutableStateOf(uiState.voiceAgentsConfig.appVersion) }
+        var vaConnectionId by remember(uiState.voiceAgentsConfig) { mutableStateOf(uiState.voiceAgentsConfig.connectionId) }
+        var vaAgentPhone by remember(uiState.voiceAgentsConfig) { mutableStateOf(uiState.voiceAgentsConfig.agentPhoneNumber) }
+        var vaUserPhone by remember(uiState.voiceAgentsConfig) { mutableStateOf(uiState.voiceAgentsConfig.userPhoneNumber) }
+        AlertDialog(
+            onDismissRequest = { showVoiceAgentsDialog = false },
+            title = { Text(stringResource(R.string.settings_voice_agents_title)) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_voice_agents_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(value = vaApiKey, onValueChange = { vaApiKey = it }, label = { Text("X-API-Key") }, singleLine = true)
+                    OutlinedTextField(value = vaOrgId, onValueChange = { vaOrgId = it }, label = { Text("Org ID") }, singleLine = true)
+                    OutlinedTextField(value = vaWorkspaceId, onValueChange = { vaWorkspaceId = it }, label = { Text("Workspace ID") }, singleLine = true)
+                    OutlinedTextField(value = vaAppId, onValueChange = { vaAppId = it }, label = { Text("App ID") }, singleLine = true)
+                    OutlinedTextField(value = vaAppVersion, onValueChange = { vaAppVersion = it }, label = { Text("App version") }, singleLine = true)
+                    OutlinedTextField(value = vaConnectionId, onValueChange = { vaConnectionId = it }, label = { Text("Connection ID") }, singleLine = true)
+                    OutlinedTextField(value = vaAgentPhone, onValueChange = { vaAgentPhone = it }, label = { Text("Agent phone (+91...)") }, singleLine = true)
+                    OutlinedTextField(value = vaUserPhone, onValueChange = { vaUserPhone = it }, label = { Text("Your phone (+91...)") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSaveVoiceAgentsConfig(
+                            com.dristi.app.data.settings.VoiceAgentsConfig(
+                                apiKey = vaApiKey.trim(),
+                                orgId = vaOrgId.trim(),
+                                workspaceId = vaWorkspaceId.trim(),
+                                appId = vaAppId.trim(),
+                                appVersion = vaAppVersion.trim().ifEmpty { "1" },
+                                connectionId = vaConnectionId.trim(),
+                                agentPhoneNumber = vaAgentPhone.trim(),
+                                userPhoneNumber = vaUserPhone.trim(),
+                            ),
+                        )
+                        showVoiceAgentsDialog = false
+                    },
+                ) { Text(stringResource(R.string.action_save)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showVoiceAgentsDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
+    if (showCoworkDialog) {
+        var agentIdDraft by remember(uiState.coworkAgentId) { mutableStateOf(uiState.coworkAgentId) }
+        AlertDialog(
+            onDismissRequest = { showCoworkDialog = false },
+            title = { Text(stringResource(R.string.settings_cowork_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_cowork_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = agentIdDraft,
+                        onValueChange = { agentIdDraft = it },
+                        label = { Text("Managed Agent ID") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSaveCoworkAgentId(agentIdDraft.trim())
+                        showCoworkDialog = false
+                    },
+                ) { Text(stringResource(R.string.action_save)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCoworkDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
                 }
             },
         )

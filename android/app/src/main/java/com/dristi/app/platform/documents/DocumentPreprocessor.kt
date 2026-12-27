@@ -75,8 +75,11 @@ class DocumentPreprocessor(
         val resolver = context.applicationContext.contentResolver
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
-        val srcW = boundsOpts.outWidth.coerceAtLeast(1)
-        val srcH = boundsOpts.outHeight.coerceAtLeast(1)
+        if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) {
+            error("Unable to decode image bounds")
+        }
+        val srcW = boundsOpts.outWidth
+        val srcH = boundsOpts.outHeight
         var sampleSize = 1
         while (maxOf(srcW, srcH) / sampleSize > MAX_LONG_EDGE_PX * 2) {
             sampleSize *= 2
@@ -118,6 +121,13 @@ class DocumentPreprocessor(
         mimeType.contains("pdf", ignoreCase = true) -> "pdf"
         mimeType.contains("tiff", ignoreCase = true) -> "tiff"
         mimeType.contains("word", ignoreCase = true) -> "docx"
+        mimeType.equals("audio/mpeg", ignoreCase = true) -> "mp3"
+        mimeType.equals("audio/wav", ignoreCase = true) || mimeType.equals("audio/x-wav", ignoreCase = true) -> "wav"
+        mimeType.equals("audio/mp4", ignoreCase = true) -> "m4a"
+        mimeType.equals("audio/ogg", ignoreCase = true) -> "ogg"
+        mimeType.equals("video/mp4", ignoreCase = true) -> "mp4"
+        mimeType.equals("video/quicktime", ignoreCase = true) -> "mov"
+        mimeType.equals("video/webm", ignoreCase = true) -> "webm"
         mimeType.startsWith("text/", ignoreCase = true) -> "txt"
         displayName.contains('.') -> displayName.substringAfterLast('.').lowercase().take(6)
         else -> "bin"

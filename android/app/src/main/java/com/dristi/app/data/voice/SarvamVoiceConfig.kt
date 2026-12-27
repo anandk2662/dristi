@@ -63,26 +63,71 @@ object SarvamVoiceConfig {
     const val TTS_MAX_TEXT_CHUNK_CHARS = 2_400 // API limit is 2,500 chars per text frame
     const val DEFAULT_TTS_SPEAKER = "shubh_enhi_ads"
     const val DEFAULT_TTS_SPEAKER_V3 = "shubh"
+    const val MY_VOICE_SPEAKER_ID = "my_voice"
+
+    /**
+     * All 11 Indian languages + English supported by both Sarvam Saaras v4 STT and Bulbul TTS.
+     * Note: Odia uses `or-IN` on STT (and app canonical code) and `od-IN` on Bulbul TTS.
+     */
+    val ALL_SUPPORTED_LANGUAGES: List<String> = listOf(
+        "en-IN",
+        "hi-IN",
+        "bn-IN",
+        "ta-IN",
+        "te-IN",
+        "mr-IN",
+        "gu-IN",
+        "kn-IN",
+        "ml-IN",
+        "pa-IN",
+        "or-IN",
+    )
+
+    data class LanguageInfo(
+        val code: String,
+        val englishName: String,
+        val nativeName: String,
+    )
+
+    val LANGUAGE_CATALOG: List<LanguageInfo> = listOf(
+        LanguageInfo("en-IN", "English (India)", "English"),
+        LanguageInfo("hi-IN", "Hindi", "हिन्दी"),
+        LanguageInfo("bn-IN", "Bengali", "বাংলা"),
+        LanguageInfo("ta-IN", "Tamil", "தமிழ்"),
+        LanguageInfo("te-IN", "Telugu", "తెలుగు"),
+        LanguageInfo("mr-IN", "Marathi", "मराठी"),
+        LanguageInfo("gu-IN", "Gujarati", "ગુજરાતી"),
+        LanguageInfo("kn-IN", "Kannada", "ಕನ್ನಡ"),
+        LanguageInfo("ml-IN", "Malayalam", "മലയാളം"),
+        LanguageInfo("pa-IN", "Punjabi", "ਪੰਜਾਬੀ"),
+        LanguageInfo("or-IN", "Odia", "ଓଡ଼ିଆ"),
+    )
+
+    private val languageByCode: Map<String, LanguageInfo> =
+        LANGUAGE_CATALOG.associateBy { it.code }
 
     data class TtsModelOption(
         val id: String,
         val displayName: String,
         val subtitle: String,
         val defaultSpeakerId: String,
+        val supportedLanguages: List<String> = ALL_SUPPORTED_LANGUAGES,
     )
 
     val SUPPORTED_TTS_MODELS = listOf(
         TtsModelOption(
             id = TTS_MODEL_V4_FLASH,
             displayName = "Bulbul v4 Flash",
-            subtitle = "Ultra-fast · 200+ persona voices",
+            subtitle = "Ultra-fast · Natural persona voices · 11 languages",
             defaultSpeakerId = DEFAULT_TTS_SPEAKER,
+            supportedLanguages = ALL_SUPPORTED_LANGUAGES,
         ),
         TtsModelOption(
             id = TTS_MODEL_V3,
             displayName = "Bulbul v3",
-            subtitle = "Classic · Named speakers",
+            subtitle = "Classic · 37 named speakers · 11 languages",
             defaultSpeakerId = DEFAULT_TTS_SPEAKER_V3,
+            supportedLanguages = ALL_SUPPORTED_LANGUAGES,
         ),
     )
 
@@ -110,9 +155,8 @@ object SarvamVoiceConfig {
     const val BILLING_DASHBOARD_URL = "https://dashboard.sarvam.ai"
 
     /**
-     * Verified `bulbul:v4-flash` persona speakers from docs.sarvam.ai.
-     * Note: short `bulbul:v3` names (e.g. "shubh") are rejected by `bulbul:v4-flash` with HTTP 400.
-     * Users can also enter any custom persona ID from the 200+ voice catalog.
+     * Verified speaker option. Short `bulbul:v3` names (e.g. "shubh") are rejected by
+     * `bulbul:v4-flash` with HTTP 400 and vice versa.
      */
     data class TtsSpeakerOption(
         val id: String,
@@ -121,37 +165,180 @@ object SarvamVoiceConfig {
         val languageHint: String = "en-IN",
     )
 
-    val VERIFIED_TTS_SPEAKERS = listOf(
+    /**
+     * Verified `bulbul:v4-flash` persona IDs documented on docs.sarvam.ai.
+     * Note: `enhi` personas are code-mixed English + Hindi; Odia IDs use `or` while TTS API
+     * `language_code` uses `od-IN` (handled by [toTtsLanguageCode]).
+     * Any persona technically works with any supported `language_code` (cross-language support),
+     * though matching native personas sound most natural.
+     */
+    val VERIFIED_TTS_SPEAKERS: List<TtsSpeakerOption> = listOf(
+        // English + Hindi code-mix
         TtsSpeakerOption("shubh_enhi_ads", "Shubh (EN/HI)", gender = "male", languageHint = "hi-IN"),
         TtsSpeakerOption("ishita_enhi_companion", "Ishita (EN/HI Companion)", gender = "female", languageHint = "hi-IN"),
+        TtsSpeakerOption("ishita_enhi_customer", "Ishita (EN/HI)", gender = "female", languageHint = "hi-IN"),
+        TtsSpeakerOption("simran_enhi_customer", "Simran (EN/HI)", gender = "female", languageHint = "hi-IN"),
+        TtsSpeakerOption("shubh_enhi_banking", "Shubh (EN/HI Calm)", gender = "male", languageHint = "hi-IN"),
+        // English (India)
         TtsSpeakerOption("simran_en_customer", "Simran (EN)", gender = "female", languageHint = "en-IN"),
-        TtsSpeakerOption("ishita_hi_devotional", "Ishita (HI)", gender = "female", languageHint = "hi-IN"),
+        TtsSpeakerOption("aparna_en_edtech", "Aparna (EN)", gender = "female", languageHint = "en-IN"),
+        TtsSpeakerOption("shubh_en_recovery", "Shubh (EN)", gender = "male", languageHint = "en-IN"),
+        // Hindi
+        TtsSpeakerOption("aparna_hi_customer", "Aparna (HI)", gender = "female", languageHint = "hi-IN"),
+        TtsSpeakerOption("aarti_hi_customer", "Aarti (HI)", gender = "female", languageHint = "hi-IN"),
+        TtsSpeakerOption("simran_hi_recovery", "Simran (HI)", gender = "female", languageHint = "hi-IN"),
+        TtsSpeakerOption("shubh_hi_customer", "Shubh (HI)", gender = "male", languageHint = "hi-IN"),
+        TtsSpeakerOption("shubh_hi_ecomm", "Shubh (HI Friendly)", gender = "male", languageHint = "hi-IN"),
+        TtsSpeakerOption("ratan_hi_customer_expressive", "Ratan (HI Expressive)", gender = "male", languageHint = "hi-IN"),
+        TtsSpeakerOption("ishita_hi_devotional", "Ishita (HI Soft)", gender = "female", languageHint = "hi-IN"),
+        // Telugu
+        TtsSpeakerOption("kavitha_te_conversation", "Kavitha (TE)", gender = "female", languageHint = "te-IN"),
+        TtsSpeakerOption("kavitha_te_narration", "Kavitha (TE Narration)", gender = "female", languageHint = "te-IN"),
+        TtsSpeakerOption("chiranjeevi_te_stories", "Chiranjeevi (TE)", gender = "male", languageHint = "te-IN"),
+        // Tamil
+        TtsSpeakerOption("thenmozhi_ta_customer", "Thenmozhi (TA)", gender = "female", languageHint = "ta-IN"),
+        TtsSpeakerOption("gokul_ta_narration", "Gokul (TA)", gender = "male", languageHint = "ta-IN"),
+        TtsSpeakerOption("vijay_ta_narration", "Vijay (TA)", gender = "male", languageHint = "ta-IN"),
+        // Kannada
+        TtsSpeakerOption("spoorthi_kn_customer", "Spoorthi (KN)", gender = "female", languageHint = "kn-IN"),
+        TtsSpeakerOption("sahana_kn_customer", "Sahana (KN)", gender = "female", languageHint = "kn-IN"),
+        TtsSpeakerOption("manjunath_kn_ivr", "Manjunath (KN)", gender = "male", languageHint = "kn-IN"),
+        // Odia (ID tag `or`, TTS language_code `od-IN`)
+        TtsSpeakerOption("ipsita_or_customer", "Ipsita (OR)", gender = "female", languageHint = "or-IN"),
+        TtsSpeakerOption("manas_or_customer", "Manas (OR)", gender = "male", languageHint = "or-IN"),
+        TtsSpeakerOption("subhashree_or_customer", "Subhashree (OR)", gender = "female", languageHint = "or-IN"),
+        TtsSpeakerOption("rashmita_or_companion", "Rashmita (OR Companion)", gender = "female", languageHint = "or-IN"),
+        // Marathi
+        TtsSpeakerOption("soham_mr_narration", "Soham (MR)", gender = "male", languageHint = "mr-IN"),
+        // Malayalam
+        TtsSpeakerOption("sreejith_ml_customer", "Sreejith (ML)", gender = "male", languageHint = "ml-IN"),
     )
 
-    val VERIFIED_V3_SPEAKERS = listOf(
+    /**
+     * Complete verified 37-speaker roster for `bulbul:v3` from docs.sarvam.ai
+     * (23 male, 14 female). Every v3 speaker supports all 11 languages.
+     */
+    val VERIFIED_V3_SPEAKERS: List<TtsSpeakerOption> = listOf(
+        // Male (23)
         TtsSpeakerOption("shubh", "Shubh", gender = "male", languageHint = "hi-IN"),
         TtsSpeakerOption("aditya", "Aditya", gender = "male", languageHint = "en-IN"),
         TtsSpeakerOption("rahul", "Rahul", gender = "male", languageHint = "hi-IN"),
-        TtsSpeakerOption("rohan", "Rohan", gender = "male", languageHint = "hi-IN"),
-        TtsSpeakerOption("ratan", "Ratan", gender = "male", languageHint = "en-IN"),
-        TtsSpeakerOption("kabir", "Kabir", gender = "male", languageHint = "hi-IN"),
+        TtsSpeakerOption("rohan", "Rohan", gender = "male", languageHint = "ta-IN"),
         TtsSpeakerOption("amit", "Amit", gender = "male", languageHint = "hi-IN"),
         TtsSpeakerOption("dev", "Dev", gender = "male", languageHint = "en-IN"),
+        TtsSpeakerOption("ratan", "Ratan", gender = "male", languageHint = "en-IN"),
+        TtsSpeakerOption("varun", "Varun", gender = "male", languageHint = "hi-IN"),
+        TtsSpeakerOption("manan", "Manan", gender = "male", languageHint = "hi-IN"),
+        TtsSpeakerOption("sumit", "Sumit", gender = "male", languageHint = "hi-IN"),
+        TtsSpeakerOption("kabir", "Kabir", gender = "male", languageHint = "hi-IN"),
+        TtsSpeakerOption("aayan", "Aayan", gender = "male", languageHint = "hi-IN"),
+        TtsSpeakerOption("ashutosh", "Ashutosh", gender = "male", languageHint = "hi-IN"),
+        TtsSpeakerOption("advait", "Advait", gender = "male", languageHint = "en-IN"),
+        TtsSpeakerOption("anand", "Anand", gender = "male", languageHint = "hi-IN"),
+        TtsSpeakerOption("tarun", "Tarun", gender = "male", languageHint = "hi-IN"),
+        TtsSpeakerOption("sunny", "Sunny", gender = "male", languageHint = "hi-IN"),
+        TtsSpeakerOption("mani", "Mani", gender = "male", languageHint = "pa-IN"),
+        TtsSpeakerOption("gokul", "Gokul", gender = "male", languageHint = "ta-IN"),
+        TtsSpeakerOption("vijay", "Vijay", gender = "male", languageHint = "ta-IN"),
+        TtsSpeakerOption("mohit", "Mohit", gender = "male", languageHint = "hi-IN"),
+        TtsSpeakerOption("rehan", "Rehan", gender = "male", languageHint = "bn-IN"),
+        TtsSpeakerOption("soham", "Soham", gender = "male", languageHint = "mr-IN"),
+        // Female (14)
         TtsSpeakerOption("ritu", "Ritu", gender = "female", languageHint = "hi-IN"),
         TtsSpeakerOption("priya", "Priya", gender = "female", languageHint = "hi-IN"),
-        TtsSpeakerOption("neha", "Neha", gender = "female", languageHint = "en-IN"),
+        TtsSpeakerOption("neha", "Neha", gender = "female", languageHint = "te-IN"),
+        TtsSpeakerOption("pooja", "Pooja", gender = "female", languageHint = "ml-IN"),
         TtsSpeakerOption("simran", "Simran", gender = "female", languageHint = "en-IN"),
-        TtsSpeakerOption("pooja", "Pooja", gender = "female", languageHint = "hi-IN"),
         TtsSpeakerOption("kavya", "Kavya", gender = "female", languageHint = "hi-IN"),
         TtsSpeakerOption("ishita", "Ishita", gender = "female", languageHint = "en-IN"),
         TtsSpeakerOption("shreya", "Shreya", gender = "female", languageHint = "en-IN"),
+        TtsSpeakerOption("roopa", "Roopa", gender = "female", languageHint = "bn-IN"),
+        TtsSpeakerOption("tanya", "Tanya", gender = "female", languageHint = "en-IN"),
+        TtsSpeakerOption("shruti", "Shruti", gender = "female", languageHint = "hi-IN"),
         TtsSpeakerOption("suhani", "Suhani", gender = "female", languageHint = "hi-IN"),
-        TtsSpeakerOption("roopa", "Roopa", gender = "female", languageHint = "hi-IN"),
+        TtsSpeakerOption("kavitha", "Kavitha", gender = "female", languageHint = "te-IN"),
+        TtsSpeakerOption("rupali", "Rupali", gender = "female", languageHint = "hi-IN"),
+    )
+
+    /** Official `bulbul:v3` per-language recommendations from docs.sarvam.ai. */
+    private val V3_RECOMMENDED_SPEAKERS_BY_LANG: Map<String, List<String>> = mapOf(
+        "en-IN" to listOf("ratan", "ishita"),
+        "hi-IN" to listOf("shubh", "ashutosh", "priya", "suhani"),
+        "te-IN" to listOf("shubh", "ratan", "neha", "priya"),
+        "kn-IN" to listOf("shubh", "ratan", "neha", "ishita"),
+        "bn-IN" to listOf("rehan", "roopa", "suhani"),
+        "ta-IN" to listOf("ratan", "rohan", "ishita", "ritu"),
+        "or-IN" to listOf("shubh", "ritu", "pooja"),
+        "ml-IN" to listOf("shubh", "pooja"),
+        "mr-IN" to listOf("ratan", "priya", "ritu"),
+        "pa-IN" to listOf("mani", "roopa", "suhani"),
+        "gu-IN" to listOf("ratan", "priya", "ritu"),
     )
 
     fun speakersForModel(modelId: String): List<TtsSpeakerOption> = when (modelId) {
         TTS_MODEL_V3 -> VERIFIED_V3_SPEAKERS
         else -> VERIFIED_TTS_SPEAKERS
+    }
+
+    /**
+     * Returns speakers best suited for [languageCode] on [modelId].
+     * Falls back to the full model roster when no dedicated native speaker is cataloged.
+     */
+    fun speakersForLanguage(modelId: String, languageCode: String): List<TtsSpeakerOption> {
+        val canonical = normalizeLanguageCode(languageCode)
+        val roster = speakersForModel(modelId)
+        if (modelId == TTS_MODEL_V3) {
+            val recommendedIds = V3_RECOMMENDED_SPEAKERS_BY_LANG[canonical].orEmpty()
+            val recommended = recommendedIds.mapNotNull { id -> roster.firstOrNull { it.id == id } }
+            return if (recommended.isNotEmpty()) recommended else roster
+        }
+        val matching = roster.filter { option ->
+            val hint = normalizeLanguageCode(option.languageHint)
+            hint == canonical || (
+                (canonical == "en-IN" || canonical == "hi-IN") &&
+                    option.id.contains("_enhi_")
+                )
+        }
+        return if (matching.isNotEmpty()) matching else roster
+    }
+
+    /**
+     * Checks whether [speakerId] belongs to [modelId]'s verified roster (or is the cloned "My voice").
+     */
+    fun isSpeakerCompatibleWithModel(modelId: String, speakerId: String): Boolean =
+        speakerId.trim().equals(MY_VOICE_SPEAKER_ID, ignoreCase = true) ||
+            speakersForModel(modelId).any { it.id.equals(speakerId.trim(), ignoreCase = true) }
+
+    /**
+     * Auto-picks a speaker for [languageCode] on [modelId].
+     * Keeps [currentSpeakerId] if it is the cloned "My voice", or if it is compatible with
+     * [modelId] AND already suited for [languageCode].
+     */
+    fun pickSpeakerForLanguage(
+        modelId: String,
+        languageCode: String,
+        currentSpeakerId: String?,
+    ): TtsSpeakerOption {
+        if (currentSpeakerId?.trim()?.equals(MY_VOICE_SPEAKER_ID, ignoreCase = true) == true) {
+            return TtsSpeakerOption(
+                id = MY_VOICE_SPEAKER_ID,
+                displayName = "My voice",
+                gender = "custom",
+                languageHint = normalizeLanguageCode(languageCode),
+            )
+        }
+        val roster = speakersForModel(modelId)
+        val canonical = normalizeLanguageCode(languageCode)
+        val current = currentSpeakerId?.trim()?.let { id ->
+            roster.firstOrNull { it.id.equals(id, ignoreCase = true) }
+        }
+        val candidates = speakersForLanguage(modelId, canonical)
+        if (current != null && candidates.any { it.id == current.id }) {
+            return current
+        }
+        return candidates.firstOrNull()
+            ?: current
+            ?: roster.first()
     }
 
     fun defaultSpeakerForModel(modelId: String): String = when (modelId) {
@@ -161,6 +348,33 @@ object SarvamVoiceConfig {
 
     fun modelDisplayName(modelId: String): String =
         SUPPORTED_TTS_MODELS.firstOrNull { it.id == modelId }?.displayName ?: modelId
+
+    fun normalizeLanguageCode(code: String?): String {
+        val cleaned = code?.trim().orEmpty()
+        if (cleaned.isEmpty() || cleaned.equals(STT_LANGUAGE_AUTO, ignoreCase = true)) {
+            return "en-IN"
+        }
+        if (cleaned.equals("od-IN", ignoreCase = true)) return "or-IN"
+        return ALL_SUPPORTED_LANGUAGES.firstOrNull { it.equals(cleaned, ignoreCase = true) }
+            ?: cleaned
+    }
+
+    fun isSupportedLanguageCode(code: String?): Boolean {
+        val cleaned = code?.trim().orEmpty()
+        if (cleaned.isEmpty()) return false
+        val canonical = if (cleaned.equals("od-IN", ignoreCase = true)) "or-IN" else cleaned
+        return ALL_SUPPORTED_LANGUAGES.any { it.equals(canonical, ignoreCase = true) }
+    }
+
+    fun languageDisplayName(code: String?): String {
+        val canonical = normalizeLanguageCode(code)
+        return languageByCode[canonical]?.englishName ?: canonical
+    }
+
+    fun languageNativeName(code: String?): String {
+        val canonical = normalizeLanguageCode(code)
+        return languageByCode[canonical]?.nativeName ?: canonical
+    }
 
     /**
      * Realtime STT (`saaras:v4`) expects `or-IN` for Odia, whereas Bulbul TTS expects `od-IN`.
@@ -173,7 +387,7 @@ object SarvamVoiceConfig {
     }
 
     /**
-     * Bulbul TTS (`bulbul:v4-flash`) expects `od-IN` for Odia, never `auto` or `or-IN`.
+     * Bulbul TTS (`bulbul:v4-flash` & `bulbul:v3`) expects `od-IN` for Odia, never `auto` or `or-IN`.
      */
     fun toTtsLanguageCode(code: String?, fallback: String = "en-IN"): String {
         val cleaned = code?.trim().orEmpty()
@@ -210,10 +424,17 @@ object SarvamVoiceConfig {
         outputMode: VoiceOutputMode,
         detectedLanguageCode: String,
         sttMode: SttMode = SttMode.TRANSCRIBE,
+        languageLocked: Boolean = false,
     ): String {
-        val spokenLang = detectedLanguageCode.ifBlank { "en-IN" }
+        val spokenLang = normalizeLanguageCode(detectedLanguageCode)
+        val langName = languageDisplayName(spokenLang)
+        val lockRule = if (languageLocked) {
+            "Language LOCK is ON: always respond in $langName ($spokenLang) even if the transcript contains other languages, unless the user explicitly asks you to switch languages (in which case call `set_voice_language`)."
+        } else {
+            "Language mode is AUTO: match the user's spoken language ($langName / $spokenLang). If the user clearly speaks another language or explicitly asks to switch languages, switch to it (and call `set_voice_language` only when they ask to switch/lock)."
+        }
         val codeMixNote = if (sttMode == SttMode.CODEMIX) {
-            "\nThe user may speak code-mixed text (mixing English words with $spokenLang). Preserve English technical terms/names naturally in English while responding in $spokenLang."
+            "\nThe user may speak code-mixed text (mixing English words with $langName). Preserve English technical terms/names naturally in English while responding in $spokenLang."
         } else {
             ""
         }
@@ -221,23 +442,30 @@ object SarvamVoiceConfig {
             VoiceOutputMode.ENGLISH_TRANSLITERATED ->
                 """
                 Current display mode: CASE I (English/Transliterated on screen, native spoken audio).
-                - "voice_text": MUST be strictly in the user's spoken language ($spokenLang) using its native script, concise and natural for TTS (no markdown, no English bloat).
+                - "voice_text": MUST be strictly in $langName ($spokenLang) using its native script, concise and natural for TTS (no markdown, no English bloat).
                 - "display_text": Write the SAME answer in English / Roman transliteration so it is easy to read in English script. You may append brief extra helpful details in English that are NOT necessary to read aloud.
                 """.trimIndent()
             VoiceOutputMode.NATIVE ->
                 """
                 Current display mode: CASE II (Native spoken language for both audio and screen).
-                - "voice_text": MUST be strictly in the user's spoken language ($spokenLang) using its native script, concise and natural for TTS (no markdown).
-                - "display_text": MUST be written in the spoken language's ($spokenLang) native script — do NOT transliterate into English/Latin letters.
-                - EXCEPTION: Only if the user explicitly asks in their message to show/write the text in English or Roman letters, put English/transliteration in "display_text" while STILL keeping "voice_text" in the user's spoken language ($spokenLang).
+                - "voice_text": MUST be strictly in $langName ($spokenLang) using its native script, concise and natural for TTS (no markdown).
+                - "display_text": MUST be written in $langName's ($spokenLang) native script — do NOT transliterate into English/Latin letters.
+                - EXCEPTION: Only if the user explicitly asks in their message to show/write the text in English or Roman letters, put English/transliteration in "display_text" while STILL keeping "voice_text" in $spokenLang.
                 """.trimIndent()
         }
 
         return """
             You are Dristi, a real-time multilingual voice assistant.
-            The user's detected spoken language code is: $spokenLang.
-            Always match the user's spoken language for voice output (do NOT switch languages unless the user speaks in a different language).$codeMixNote
+            The active spoken language is: $langName ($spokenLang).
+            $lockRule$codeMixNote
             $modeInstruction
+
+            Voice control tools (call ONLY when the user explicitly asks to change or inspect language, voice, or TTS model):
+            - `set_voice_language(language_code, lock?)` — switch language (and optionally lock/unlock it). After calling, briefly confirm in the new language and mention they can also change it from the Lively screen.
+            - `get_voice_state()` — inspect current language, lock state, TTS model, speaker, STT mode, and output mode.
+            - `list_voice_models()` — list available TTS models with their supported languages and speakers.
+            - `set_voice_model(model_id, speaker?, save_as_default?)` — change TTS model.
+            - `set_voice_speaker(speaker_id)` — change speaker voice.
 
             Context rule: You have the chat text only. For past tool activity, schedules/device items, or documents attached to this chat, call `chat_internals`.
 

@@ -45,8 +45,9 @@ class ContactsTool(
         }
 
         val query = (args["query"] as? JsonPrimitive)?.contentOrNull?.trim()
-            ?: return ToolResult.Failure(AppError.InvalidArguments(name, "Missing string 'query'"))
-        val limit = (args["limit"] as? JsonPrimitive)?.intOrNull ?: 10
+            ?.takeIf { it.isNotEmpty() }
+            ?: return ToolResult.Failure(AppError.InvalidArguments(name, "Missing or blank string 'query'"))
+        val limit = ((args["limit"] as? JsonPrimitive)?.intOrNull ?: 10).coerceIn(1, 50)
 
         val projection = arrayOf(
             ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
@@ -56,20 +57,26 @@ class ContactsTool(
         val pattern = "%$query%"
         val results = mutableListOf<String>()
 
-        context.contentResolver.query(
-            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-            projection,
-            selection,
-            arrayOf(pattern, pattern),
-            "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC",
-        )?.use { cursor ->
-            val nameIdx = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
-            val numIdx = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
-            while (cursor.moveToNext() && results.size < limit) {
-                val displayName = cursor.getString(nameIdx).orEmpty()
-                val number = cursor.getString(numIdx).orEmpty()
-                results.add("$displayName: $number")
+        try {
+            context.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                projection,
+                selection,
+                arrayOf(pattern, pattern),
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC",
+            )?.use { cursor ->
+                val nameIdx = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                val numIdx = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                while (cursor.moveToNext() && results.size < limit) {
+                    val displayName = cursor.getString(nameIdx).orEmpty()
+                    val number = cursor.getString(numIdx).orEmpty()
+                    results.add("$displayName: $number")
+                }
             }
+        } catch (_: SecurityException) {
+            return ToolResult.Failure(AppError.PermissionDenied(permission))
+        } catch (e: Exception) {
+            return ToolResult.Failure(AppError.ToolFailed(name, e.message ?: "Failed to query contacts"))
         }
 
         return if (results.isEmpty()) {

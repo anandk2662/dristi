@@ -323,7 +323,7 @@ class PhaseDTest {
 
         assertEquals("codemix", capturedMode)
         assertEquals("conv-phase-d", capturedConversationId)
-        assertTrue("Expected prompt to preserve hi-IN from partial STT, got: $capturedPrompt", capturedPrompt.contains("detected spoken language code is: hi-IN"))
+        assertTrue("Expected prompt to preserve hi-IN from partial STT, got: $capturedPrompt", capturedPrompt.contains("active spoken language is: Hindi (hi-IN)"))
         manager.stop()
     }
 

@@ -73,8 +73,14 @@ class DristiNotificationListenerService : NotificationListenerService() {
 
         fun dismissNotification(key: String): Boolean {
             val service = instanceRef?.get() ?: return false
-            service.cancelNotification(key)
-            return true
+            return try {
+                service.cancelNotification(key)
+                true
+            } catch (_: SecurityException) {
+                false
+            } catch (_: IllegalArgumentException) {
+                false
+            }
         }
     }
 }

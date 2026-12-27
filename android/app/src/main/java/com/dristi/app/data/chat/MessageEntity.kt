@@ -25,4 +25,6 @@ data class MessageEntity(
     val createdAt: Long,
     val status: String,
     val reasoning: String? = null,
+    val translatedText: String? = null,
+    val translatedLanguage: String? = null,
 )

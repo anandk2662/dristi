@@ -21,9 +21,9 @@ import com.dristi.app.domain.tools.ActiveConversationElement
 import com.dristi.app.platform.audio.AudioCaptureController
 import com.dristi.app.platform.audio.AudioPlaybackController
 import com.dristi.app.platform.audio.AudioPlaybackResult
-import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -37,19 +37,20 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Coordinates the continuous Gemini Live-style voice conversation loop:
  *
  * `IDLE → CONNECTING → LISTENING → PROCESSING → SPEAKING → LISTENING`
  *
- * Guarantees:
- * - Only one active recording session and STT WebSocket at a time.
- * - Generation counter (`turnId`) ensures stale LLM/TTS responses never overwrite or play after newer turns.
- * - Clean resource teardown (coroutines, AudioRecord, AudioTrack, audio mode, STT/TTS WebSockets) on stop or error.
- * - Built-in barge-in support: when enabled, `SttEvent.SpeechStart`, early `SttEvent.PartialTranscript`,
- *   or `SttEvent.FinalTranscript` interrupts playback, cancels TTS/LLM, and starts listening immediately.
- * - Incremental TTS playback via [AudioPlaybackController.openPlaybackStream] (with `synthesizeFull` fallback).
+ * Phase E guarantees:
+ * - Supports `AUTO` vs `LOCKED(code)` language state.
+ * - Resolves per-conversation overrides via [VoiceSettingsResolver] when provided.
+ * - Implements [VoiceController] so LLM tools and UI can inspect/change language, model, and speaker.
+ * - Language/STT reconnects and speaker/model swaps apply cleanly **between turns** (never mid-turn).
+ * - Only one active recording session and STT WebSocket at a time; generation counter (`turnId`)
+ *   prevents stale LLM/TTS responses from leaking across turns.
  */
 class VoiceSessionManager(
     private val apiKeyProvider: suspend () -> String,
@@ -64,9 +65,13 @@ class VoiceSessionManager(
     private val onUsageSttSeconds: suspend (Double) -> Unit = {},
     private val onUsageTtsChars: suspend (Int) -> Unit = {},
     private val onQuotaExhausted: suspend () -> Unit = {},
+    private val voiceSettingsResolver: VoiceSettingsResolver? = null,
+    private val mayuraTranslator: com.dristi.app.domain.translate.TranslationProvider? = null,
+    private val voiceCloneSynthesizer: (suspend (apiKey: String, text: String, languageCode: String, voiceId: String) -> AppResult<ByteArray>)? = null,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val externalScope: CoroutineScope? = null,
-) {
+) : VoiceController {
+
     interface TurnCallbacks {
         /**
          * Persists the finalized user utterance and returns the updated conversation history
@@ -81,6 +86,15 @@ class VoiceSessionManager(
         )
         suspend fun onAssistantReplyFailed(turnId: Long, error: AppError)
         fun currentConversationId(): String? = null
+        /**
+         * Optional multimodal override used when Camera/Screen/Photo mode is active inside Lively.
+         * Returning `null` falls through to the standard text/tool LLM pipeline.
+         */
+        suspend fun tryVisualReply(
+            turnId: Long,
+            text: String,
+            languageCode: String?,
+        ): com.dristi.app.core.error.AppResult<String>? = null
     }
 
     private val ownScope = externalScope ?: CoroutineScope(SupervisorJob() + dispatcher)
@@ -90,25 +104,171 @@ class VoiceSessionManager(
     private val sttBytesStreamed = AtomicLong(0L)
     private val sttBytesFlushed = AtomicLong(0L)
     private val sttDurationReported = AtomicBoolean(false)
+    private val pendingSttReconnectLanguage = AtomicReference<String?>(null)
+    private val pausedForAudioFocus = AtomicBoolean(false)
 
     private var sessionJob: Job? = null
+    private var sttCollectJob: Job? = null
+    private var reconnectJob: Job? = null
     private var turnJob: Job? = null
+
+    @Volatile
     private var activeSttSession: SttSession? = null
+
+    @Volatile
+    private var connectedSttLanguage: String = SarvamVoiceConfig.STT_LANGUAGE_AUTO
+
+    @Volatile
     private var activeCallbacks: TurnCallbacks? = null
+
+    @Volatile
     private var currentApiKey: String = ""
+
+    @Volatile
     private var currentSettings: VoiceSettings = VoiceSettings()
-    private var sendFailureCount = 0
+
     @Volatile
     private var lastPartialLanguageCode: String? = null
 
+    @Volatile
+    private var sendFailureCount = 0
+
     private val _state = MutableStateFlow(VoiceSessionSnapshot())
     val state: StateFlow<VoiceSessionSnapshot> = _state.asStateFlow()
+
+    override fun voiceState(): VoiceStateSnapshot {
+        val snap = _state.value
+        val settings = currentSettings
+        val activeLang = if (settings.languageLocked) {
+            SarvamVoiceConfig.normalizeLanguageCode(settings.languageCode)
+        } else {
+            SarvamVoiceConfig.normalizeLanguageCode(
+                snap.detectedLanguageCode ?: settings.languageCode,
+            )
+        }
+        return VoiceController.defaultSnapshot(
+            language = activeLang,
+            locked = settings.languageLocked,
+            ttsModel = settings.ttsModel,
+            ttsSpeaker = settings.ttsSpeaker,
+            sttMode = settings.sttMode.wireValue,
+            outputMode = settings.outputMode.name,
+            sessionActive = sessionActive.get(),
+            activeConversationId = activeCallbacks?.currentConversationId(),
+        )
+    }
+
+    override fun setLanguage(code: String, lock: Boolean?) {
+        val isAutoRequest = code.trim().equals(SarvamVoiceConfig.STT_LANGUAGE_AUTO, ignoreCase = true)
+        val newLocked = when {
+            isAutoRequest -> false
+            lock != null -> lock
+            else -> currentSettings.languageLocked
+        }
+        val canonical = if (isAutoRequest) {
+            SarvamVoiceConfig.normalizeLanguageCode(currentSettings.languageCode)
+        } else {
+            SarvamVoiceConfig.normalizeLanguageCode(code)
+        }
+        if (!SarvamVoiceConfig.isSupportedLanguageCode(canonical)) {
+            Log.w(TAG, "Ignoring unsupported language code: $code")
+            return
+        }
+
+        val pickedSpeaker = SarvamVoiceConfig.pickSpeakerForLanguage(
+            modelId = currentSettings.ttsModel,
+            languageCode = canonical,
+            currentSpeakerId = currentSettings.ttsSpeaker,
+        ).id
+
+        currentSettings = currentSettings.copy(
+            languageCode = canonical,
+            languageLocked = newLocked,
+            autoDetectLanguage = !newLocked,
+            ttsSpeaker = pickedSpeaker,
+        )
+
+        onSystemPromptUpdate(
+            SarvamVoiceConfig.buildVoiceSystemPrompt(
+                outputMode = currentSettings.outputMode,
+                detectedLanguageCode = canonical,
+                sttMode = currentSettings.sttMode,
+                languageLocked = newLocked,
+            ),
+        )
+
+        _state.update {
+            it.copy(
+                effectiveLanguageCode = canonical,
+                detectedLanguageCode = canonical,
+                languageLocked = newLocked,
+                autoDetectLanguage = !newLocked,
+                ttsSpeaker = pickedSpeaker,
+            )
+        }
+
+        val targetSttLang = if (newLocked) {
+            SarvamVoiceConfig.toSttLanguageCode(canonical)
+        } else {
+            SarvamVoiceConfig.STT_LANGUAGE_AUTO
+        }
+
+        if (sessionActive.get() && targetSttLang != connectedSttLanguage) {
+            val snapshot = _state.value
+            val isBetweenTurns = snapshot.state == VoiceSessionState.LISTENING &&
+                snapshot.partialTranscript.isBlank()
+            if (isBetweenTurns) {
+                pendingSttReconnectLanguage.set(null)
+                scheduleSttReconnect(targetSttLang)
+            } else {
+                // Defer STT reconnect until the current turn finishes so no partial audio/text is lost.
+                pendingSttReconnectLanguage.set(targetSttLang)
+                Log.d(TAG, "Queued STT reconnect to lang=$targetSttLang for between turns")
+            }
+        }
+    }
+
+    override fun setModel(modelId: String, speakerId: String?) {
+        val model = SarvamVoiceConfig.SUPPORTED_TTS_MODELS.firstOrNull { it.id == modelId } ?: return
+        val resolvedSpeaker = when {
+            !speakerId.isNullOrBlank() &&
+                SarvamVoiceConfig.isSpeakerCompatibleWithModel(model.id, speakerId) -> speakerId.trim()
+            else -> SarvamVoiceConfig.pickSpeakerForLanguage(
+                modelId = model.id,
+                languageCode = voiceState().language,
+                currentSpeakerId = null,
+            ).id
+        }
+        currentSettings = currentSettings.copy(
+            ttsModel = model.id,
+            ttsSpeaker = resolvedSpeaker,
+        )
+        _state.update {
+            it.copy(
+                ttsModel = model.id,
+                ttsSpeaker = resolvedSpeaker,
+            )
+        }
+    }
+
+    override fun setSpeaker(speakerId: String) {
+        val cleaned = speakerId.trim()
+        if (cleaned.isEmpty()) return
+        if (!SarvamVoiceConfig.isSpeakerCompatibleWithModel(currentSettings.ttsModel, cleaned)) {
+            Log.w(TAG, "Speaker '$cleaned' is incompatible with model '${currentSettings.ttsModel}'")
+            return
+        }
+        currentSettings = currentSettings.copy(ttsSpeaker = cleaned)
+        _state.update { it.copy(ttsSpeaker = cleaned) }
+    }
 
     fun start(callbacks: TurnCallbacks) {
         // Ensure any prior session is completely released before starting a new one.
         tearDownResources(finalState = null)
 
         sessionActive.set(true)
+        pausedForAudioFocus.set(false)
+        pendingSttReconnectLanguage.set(null)
         sttBytesStreamed.set(0L)
         sttBytesFlushed.set(0L)
         sttDurationReported.set(false)
@@ -124,23 +284,41 @@ class VoiceSessionManager(
                     failSession(AppError.MissingKey)
                     return@launch
                 }
-                val settings = voiceSettingsProvider()
+                val convId = callbacks.currentConversationId()
+                val settings = voiceSettingsResolver?.resolve(convId) ?: voiceSettingsProvider()
+                val effectiveLang = SarvamVoiceConfig.normalizeLanguageCode(settings.languageCode)
+                val initialSttLang = if (settings.languageLocked || !settings.autoDetectLanguage) {
+                    SarvamVoiceConfig.toSttLanguageCode(effectiveLang)
+                } else {
+                    SarvamVoiceConfig.STT_LANGUAGE_AUTO
+                }
+
                 currentApiKey = apiKey
-                currentSettings = settings
+                currentSettings = settings.copy(languageCode = effectiveLang)
+                connectedSttLanguage = initialSttLang
+
                 _state.update {
                     it.copy(
                         bargeInEnabled = settings.bargeInEnabled,
-                        autoDetectLanguage = settings.autoDetectLanguage,
+                        autoDetectLanguage = settings.autoDetectLanguage && !settings.languageLocked,
+                        languageLocked = settings.languageLocked,
                         outputMode = settings.outputMode,
-                        detectedLanguageCode = null,
+                        sttMode = settings.sttMode,
+                        ttsModel = settings.ttsModel,
+                        ttsSpeaker = settings.ttsSpeaker,
+                        effectiveLanguageCode = effectiveLang,
+                        detectedLanguageCode = if (settings.languageLocked) effectiveLang else null,
                     )
                 }
 
-                val initialSttLang = if (settings.autoDetectLanguage) {
-                    SarvamVoiceConfig.STT_LANGUAGE_AUTO
-                } else {
-                    settings.languageCode
-                }
+                onSystemPromptUpdate(
+                    SarvamVoiceConfig.buildVoiceSystemPrompt(
+                        outputMode = settings.outputMode,
+                        detectedLanguageCode = effectiveLang,
+                        sttMode = settings.sttMode,
+                        languageLocked = settings.languageLocked,
+                    ),
+                )
 
                 val sttSession = sttSessionFactory.create(
                     apiKey = apiKey,
@@ -170,8 +348,9 @@ class VoiceSessionManager(
                     scope = this,
                     useEchoCancellation = settings.bargeInEnabled,
                     onChunk = { pcmChunk ->
-                        if (sessionActive.get() && activeSttSession === sttSession) {
-                            val ok = sttSession.sendAudioChunk(pcmChunk)
+                        val currentStt = activeSttSession
+                        if (sessionActive.get() && !pausedForAudioFocus.get() && currentStt != null) {
+                            val ok = currentStt.sendAudioChunk(pcmChunk)
                             if (ok) {
                                 sttBytesStreamed.addAndGet(pcmChunk.size.toLong())
                             } else {
@@ -204,10 +383,7 @@ class VoiceSessionManager(
                     )
                 }
 
-                sttSession.events.collect { event ->
-                    if (!sessionActive.get()) return@collect
-                    handleSttEvent(event, callbacks)
-                }
+                startCollectingStt(sttSession, callbacks)
             } catch (_: CancellationException) {
                 // Normal session stop.
             } catch (e: Exception) {
@@ -217,6 +393,23 @@ class VoiceSessionManager(
                 }
             }
         }
+    }
+
+    fun pauseForAudioFocus() {
+        if (!sessionActive.get()) return
+        pausedForAudioFocus.set(true)
+        audioCapture.setMuted(true)
+        audioPlayer.stopImmediately()
+        Log.d(TAG, "Voice session paused due to transient audio focus loss")
+    }
+
+    fun resumeFromAudioFocus() {
+        if (!sessionActive.get()) return
+        pausedForAudioFocus.set(false)
+        if (_state.value.state == VoiceSessionState.LISTENING || currentSettings.bargeInEnabled) {
+            audioCapture.setMuted(false)
+        }
+        Log.d(TAG, "Voice session resumed after audio focus gain")
     }
 
     fun stop() {
@@ -230,9 +423,7 @@ class VoiceSessionManager(
     }
 
     fun setTtsSpeakerLive(speakerId: String) {
-        val cleaned = speakerId.trim()
-        if (cleaned.isEmpty()) return
-        currentSettings = currentSettings.copy(ttsSpeaker = cleaned)
+        setSpeaker(speakerId)
     }
 
     fun resetToIdle() {
@@ -241,10 +432,70 @@ class VoiceSessionManager(
         }
     }
 
-    private suspend fun handleSttEvent(event: SttEvent, callbacks: TurnCallbacks) {
+    private fun startCollectingStt(sttSession: SttSession, callbacks: TurnCallbacks) {
+        sttCollectJob?.cancel()
+        sttCollectJob = ownScope.launch(dispatcher) {
+            try {
+                sttSession.events.collect { event ->
+                    if (!sessionActive.get() || activeSttSession !== sttSession) return@collect
+                    handleSttEvent(event, callbacks, sttSession)
+                }
+            } catch (_: CancellationException) {
+                // Normal stop or seamless STT reconnect.
+            }
+        }
+    }
+
+    private fun scheduleSttReconnect(targetSttLang: String) {
+        if (!sessionActive.get() || currentApiKey.isBlank()) return
+        val callbacks = activeCallbacks ?: return
+        reconnectJob?.cancel()
+        reconnectJob = ownScope.launch(dispatcher) {
+            try {
+                Log.d(TAG, "Reconnecting STT WebSocket for lang=$targetSttLang")
+                val newStt = sttSessionFactory.create(
+                    apiKey = currentApiKey,
+                    languageCode = targetSttLang,
+                    sttMode = currentSettings.sttMode.wireValue,
+                )
+                val openError = newStt.awaitOpen()
+                if (openError != null || !sessionActive.get()) {
+                    newStt.close()
+                    if (openError != null) {
+                        Log.w(TAG, "STT reconnect failed ($openError); keeping existing session")
+                    }
+                    return@launch
+                }
+                val oldStt = activeSttSession
+                activeSttSession = newStt
+                connectedSttLanguage = targetSttLang
+                lastPartialLanguageCode = null
+                startCollectingStt(newStt, callbacks)
+                oldStt?.close()
+                Log.d(TAG, "STT WebSocket switched cleanly to lang=$targetSttLang")
+            } catch (_: CancellationException) {
+                // Cancelled by stop() or a newer reconnect request.
+            } catch (e: Exception) {
+                Log.w(TAG, "Unexpected STT reconnect error: ${e.message}")
+            }
+        }
+    }
+
+    private fun applyPendingSttReconnectIfAny() {
+        val pending = pendingSttReconnectLanguage.getAndSet(null) ?: return
+        if (pending != connectedSttLanguage && sessionActive.get()) {
+            scheduleSttReconnect(pending)
+        }
+    }
+
+    private suspend fun handleSttEvent(
+        event: SttEvent,
+        callbacks: TurnCallbacks,
+        sourceSession: SttSession,
+    ) {
         when (event) {
             is SttEvent.SessionBegin -> {
-                Log.d(TAG, "STT session started (bargeIn=${currentSettings.bargeInEnabled})")
+                Log.d(TAG, "STT session started (bargeIn=${currentSettings.bargeInEnabled}, lang=$connectedSttLanguage)")
             }
             SttEvent.SpeechStart -> {
                 lastPartialLanguageCode = null
@@ -259,8 +510,12 @@ class VoiceSessionManager(
             is SttEvent.PartialTranscript -> {
                 val current = _state.value.state
                 val trimmed = event.text.trim()
-                val detectedLang = cleanLanguageCode(event.languageCode)
-                if (detectedLang != null) {
+                val detectedLang = if (currentSettings.languageLocked) {
+                    SarvamVoiceConfig.normalizeLanguageCode(currentSettings.languageCode)
+                } else {
+                    cleanLanguageCode(event.languageCode)
+                }
+                if (detectedLang != null && !currentSettings.languageLocked) {
                     lastPartialLanguageCode = detectedLang
                 }
 
@@ -278,6 +533,7 @@ class VoiceSessionManager(
                         it.copy(
                             partialTranscript = event.text,
                             detectedLanguageCode = detectedLang ?: it.detectedLanguageCode,
+                            effectiveLanguageCode = detectedLang ?: it.effectiveLanguageCode,
                         )
                     }
                 }
@@ -292,8 +548,12 @@ class VoiceSessionManager(
                     return
                 }
 
-                // Prefer final STT language code; carry forward partial STT code before script fallback.
-                val resolvedFromStt = cleanLanguageCode(event.languageCode) ?: lastPartialLanguageCode
+                // When locked, always ignore STT-reported language code and enforce the locked code.
+                val resolvedFromStt = if (currentSettings.languageLocked) {
+                    SarvamVoiceConfig.normalizeLanguageCode(currentSettings.languageCode)
+                } else {
+                    cleanLanguageCode(event.languageCode) ?: lastPartialLanguageCode
+                }
                 lastPartialLanguageCode = null
                 startTurn(
                     utterance = text,
@@ -302,6 +562,7 @@ class VoiceSessionManager(
                 )
             }
             is SttEvent.SessionEnd -> {
+                if (activeSttSession !== sourceSession) return
                 val reported = event.audioDurationSeconds
                 if (reported != null && reported > 0.0) {
                     val alreadyFlushedSec = sttBytesFlushed.get().toDouble() / STT_BYTES_PER_SECOND
@@ -318,6 +579,7 @@ class VoiceSessionManager(
                 }
             }
             is SttEvent.Error -> {
+                if (activeSttSession !== sourceSession) return
                 if (event.isFatal) {
                     failSession(event.error)
                 } else {
@@ -325,6 +587,7 @@ class VoiceSessionManager(
                 }
             }
             is SttEvent.Closed -> {
+                if (activeSttSession !== sourceSession) return
                 if (sessionActive.get()) {
                     failSession(AppError.SocketDropped(event.code))
                 }
@@ -345,6 +608,7 @@ class VoiceSessionManager(
                 state = VoiceSessionState.LISTENING,
                 partialTranscript = partialText,
                 detectedLanguageCode = detectedLang ?: it.detectedLanguageCode,
+                effectiveLanguageCode = detectedLang ?: it.effectiveLanguageCode,
                 error = null,
                 activeTurnId = activeTurnId.get(),
             )
@@ -367,8 +631,14 @@ class VoiceSessionManager(
             audioCapture.setMuted(false)
         }
 
-        val resolvedSpokenLanguage = cleanLanguageCode(languageCode)
-            ?: SarvamVoiceConfig.inferLanguageFromScript(utterance, currentSettings.languageCode)
+        val resolvedSpokenLanguage = if (currentSettings.languageLocked) {
+            SarvamVoiceConfig.normalizeLanguageCode(currentSettings.languageCode)
+        } else {
+            SarvamVoiceConfig.normalizeLanguageCode(
+                cleanLanguageCode(languageCode)
+                    ?: SarvamVoiceConfig.inferLanguageFromScript(utterance, currentSettings.languageCode),
+            )
+        }
 
         val activeOutputMode = currentSettings.outputMode
         onSystemPromptUpdate(
@@ -376,6 +646,7 @@ class VoiceSessionManager(
                 outputMode = activeOutputMode,
                 detectedLanguageCode = resolvedSpokenLanguage,
                 sttMode = currentSettings.sttMode,
+                languageLocked = currentSettings.languageLocked,
             ),
         )
 
@@ -384,6 +655,7 @@ class VoiceSessionManager(
                 state = VoiceSessionState.PROCESSING,
                 partialTranscript = "",
                 detectedLanguageCode = resolvedSpokenLanguage,
+                effectiveLanguageCode = resolvedSpokenLanguage,
                 error = null,
                 activeTurnId = turnId,
                 assistantFullText = "",
@@ -404,70 +676,80 @@ class VoiceSessionManager(
                 var replyToolCalls: List<ToolCallRecord> = emptyList()
                 var llmError: AppError? = null
 
-                withContext(ActiveConversationElement(callbacks.currentConversationId())) {
-                    voiceChatService.send(history).collect { event ->
-                    if (!isCurrentTurn(turnId)) return@collect
-                    when (event) {
-                        is ChatEvent.Thinking -> {
-                            replyReasoning = (replyReasoning.orEmpty() + event.text).takeIf { it.isNotBlank() }
-                            _state.update { it.copy(assistantReasoning = replyReasoning) }
-                        }
-                        is ChatEvent.ToolCallStarted -> {
-                            val running = com.dristi.app.data.chat.ToolCallRecord(
-                                id = event.callId,
-                                callId = event.callId,
-                                toolName = event.toolName,
-                                argumentsJson = event.argumentsJson,
-                                resultText = "",
-                                status = com.dristi.app.data.chat.ToolCallStatus.RUNNING,
-                                orderIndex = replyToolCalls.size,
-                            )
-                            replyToolCalls = replyToolCalls.filterNot { it.callId == event.callId } + running
-                            _state.update {
-                                it.copy(
-                                    activeToolName = event.toolName,
-                                    toolCalls = replyToolCalls,
-                                )
-                            }
-                        }
-                        is ChatEvent.ToolCallCompleted -> {
-                            replyToolCalls = replyToolCalls.filterNot { it.callId == event.record.callId } + event.record
-                            _state.update {
-                                it.copy(
-                                    activeToolName = null,
-                                    toolCalls = replyToolCalls,
-                                )
-                            }
-                        }
-                        is ChatEvent.Completed -> {
-                            replyText = event.text
-                            replyReasoning = event.reasoning ?: replyReasoning
-                            if (event.toolCalls.isNotEmpty()) {
-                                replyToolCalls = event.toolCalls
-                            }
-                            _state.update {
-                                it.copy(
-                                    activeToolName = null,
-                                    assistantReasoning = replyReasoning,
-                                    toolCalls = replyToolCalls,
-                                )
-                            }
-                        }
-                        is ChatEvent.Failed -> {
-                            llmError = event.error
-                            if (!event.reasoning.isNullOrBlank()) replyReasoning = event.reasoning
-                            if (event.toolCalls.isNotEmpty()) replyToolCalls = event.toolCalls
-                            _state.update {
-                                it.copy(
-                                    activeToolName = null,
-                                    assistantReasoning = replyReasoning,
-                                    toolCalls = replyToolCalls,
-                                )
-                            }
-                        }
-                        else -> Unit
+                val visualOverride = callbacks.tryVisualReply(turnId, utterance, resolvedSpokenLanguage)
+                if (!isCurrentTurn(turnId)) return@launch
+
+                if (visualOverride != null) {
+                    when (visualOverride) {
+                        is com.dristi.app.core.error.AppResult.Success -> replyText = visualOverride.value
+                        is com.dristi.app.core.error.AppResult.Failure -> llmError = visualOverride.error
                     }
-                }
+                } else {
+                    withContext(ActiveConversationElement(callbacks.currentConversationId())) {
+                        voiceChatService.send(history).collect { event ->
+                        if (!isCurrentTurn(turnId)) return@collect
+                        when (event) {
+                            is ChatEvent.Thinking -> {
+                                replyReasoning = (replyReasoning.orEmpty() + event.text).takeIf { it.isNotBlank() }
+                                _state.update { it.copy(assistantReasoning = replyReasoning) }
+                            }
+                            is ChatEvent.ToolCallStarted -> {
+                                val running = ToolCallRecord(
+                                    id = event.callId,
+                                    callId = event.callId,
+                                    toolName = event.toolName,
+                                    argumentsJson = event.argumentsJson,
+                                    resultText = "",
+                                    status = com.dristi.app.data.chat.ToolCallStatus.RUNNING,
+                                    orderIndex = replyToolCalls.size,
+                                )
+                                replyToolCalls = replyToolCalls.filterNot { it.callId == event.callId } + running
+                                _state.update {
+                                    it.copy(
+                                        activeToolName = event.toolName,
+                                        toolCalls = replyToolCalls,
+                                    )
+                                }
+                            }
+                            is ChatEvent.ToolCallCompleted -> {
+                                replyToolCalls = replyToolCalls.filterNot { it.callId == event.record.callId } + event.record
+                                _state.update {
+                                    it.copy(
+                                        activeToolName = null,
+                                        toolCalls = replyToolCalls,
+                                    )
+                                }
+                            }
+                            is ChatEvent.Completed -> {
+                                replyText = event.text
+                                replyReasoning = event.reasoning ?: replyReasoning
+                                if (event.toolCalls.isNotEmpty()) {
+                                    replyToolCalls = event.toolCalls
+                                }
+                                _state.update {
+                                    it.copy(
+                                        activeToolName = null,
+                                        assistantReasoning = replyReasoning,
+                                        toolCalls = replyToolCalls,
+                                    )
+                                }
+                            }
+                            is ChatEvent.Failed -> {
+                                llmError = event.error
+                                if (!event.reasoning.isNullOrBlank()) replyReasoning = event.reasoning
+                                if (event.toolCalls.isNotEmpty()) replyToolCalls = event.toolCalls
+                                _state.update {
+                                    it.copy(
+                                        activeToolName = null,
+                                        assistantReasoning = replyReasoning,
+                                        toolCalls = replyToolCalls,
+                                    )
+                                }
+                            }
+                            else -> Unit
+                        }
+                        }
+                    }
                 }
 
                 if (!isCurrentTurn(turnId)) return@launch
@@ -490,61 +772,154 @@ class VoiceSessionManager(
                     return@launch
                 }
 
+                // Re-read currentSettings after tool execution so set_voice_language/model/speaker
+                // called by the LLM takes effect immediately for this reply's TTS!
+                val settingsNow = currentSettings
+                val effectiveLangForReply = if (settingsNow.languageLocked) {
+                    SarvamVoiceConfig.normalizeLanguageCode(settingsNow.languageCode)
+                } else {
+                    resolvedSpokenLanguage
+                }
+
                 val parsed = DualVoiceResponseParser.parse(
                     rawContent = assistantRaw,
-                    fallbackLanguageCode = resolvedSpokenLanguage,
+                    fallbackLanguageCode = effectiveLangForReply,
                 )
+                val finalLanguage = if (settingsNow.languageLocked) {
+                    SarvamVoiceConfig.normalizeLanguageCode(settingsNow.languageCode)
+                } else {
+                    SarvamVoiceConfig.normalizeLanguageCode(parsed.languageCode)
+                }
+
                 onUsageTurnCompleted()
                 flushStreamedSttSeconds()
+
+                // Opt-in Mayura display text when outputMode == ENGLISH_TRANSLITERATED.
+                val displayText = if (
+                    settingsNow.outputMode == VoiceOutputMode.ENGLISH_TRANSLITERATED &&
+                    settingsNow.mayuraDisplayText &&
+                    mayuraTranslator != null &&
+                    parsed.voiceText.isNotBlank()
+                ) {
+                    val key = runCatching { apiKeyProvider().trim() }.getOrDefault("")
+                    if (key.isNotEmpty()) {
+                        val tr = runCatching {
+                            mayuraTranslator.translate(
+                                apiKey = key,
+                                text = parsed.voiceText,
+                                targetLanguageCode = "en-IN",
+                                sourceLanguageCode = finalLanguage,
+                                roman = true,
+                            )
+                        }.getOrNull()
+                        (tr as? com.dristi.app.core.error.AppResult.Success)
+                            ?.value?.translatedText?.takeIf { it.isNotBlank() }
+                            ?: parsed.displayText
+                    } else {
+                        parsed.displayText
+                    }
+                } else {
+                    parsed.displayText
+                }
 
                 // Store/show displayText (English/transliterated in Case I, native in Case II).
                 callbacks.onAssistantReplyCompleted(
                     turnId = turnId,
-                    text = parsed.displayText,
+                    text = displayText,
                     reasoning = replyReasoning,
                     toolCalls = replyToolCalls,
                 )
                 if (!isCurrentTurn(turnId)) return@launch
 
+                // Auto-pick a compatible speaker matching the reply language if the current speaker doesn't match.
+                val effectiveSpeaker = SarvamVoiceConfig.pickSpeakerForLanguage(
+                    modelId = settingsNow.ttsModel,
+                    languageCode = finalLanguage,
+                    currentSpeakerId = settingsNow.ttsSpeaker,
+                ).id
+
                 _state.update {
                     it.copy(
                         state = VoiceSessionState.SPEAKING,
-                        detectedLanguageCode = parsed.languageCode,
+                        detectedLanguageCode = finalLanguage,
+                        effectiveLanguageCode = finalLanguage,
+                        languageLocked = settingsNow.languageLocked,
+                        ttsModel = settingsNow.ttsModel,
+                        ttsSpeaker = effectiveSpeaker,
                         partialTranscript = "",
-                        assistantFullText = parsed.displayText,
+                        assistantFullText = displayText,
                         assistantSpokenProgress = 0f,
                     )
                 }
 
-                // Always speak voiceText in the user's detected spoken language.
+                // Always speak voiceText in the target spoken language.
                 val spokenText = SpeechTextSanitizer.sanitizeForSpeech(parsed.voiceText)
                     .ifEmpty { parsed.voiceText }
                 val ttsLanguage = SarvamVoiceConfig.toTtsLanguageCode(
-                    code = parsed.languageCode,
-                    fallback = resolvedSpokenLanguage,
+                    code = if (settingsNow.languageLocked) settingsNow.languageCode else parsed.languageCode,
+                    fallback = effectiveLangForReply,
                 )
                 val ttsOptions = TtsVoiceOptions(
-                    model = currentSettings.ttsModel,
-                    speaker = currentSettings.ttsSpeaker,
+                    model = settingsNow.ttsModel,
+                    speaker = if (effectiveSpeaker == SarvamVoiceConfig.MY_VOICE_SPEAKER_ID) {
+                        SarvamVoiceConfig.defaultSpeakerForModel(settingsNow.ttsModel)
+                    } else {
+                        effectiveSpeaker
+                    },
                     sampleRate = SarvamVoiceConfig.TTS_SAMPLE_RATE,
-                    pace = currentSettings.ttsPace,
-                    pitch = currentSettings.ttsPitch,
-                    loudness = currentSettings.ttsLoudness,
-                    temperature = currentSettings.ttsTemperature,
+                    pace = settingsNow.ttsPace,
+                    pitch = settingsNow.ttsPitch,
+                    loudness = settingsNow.ttsLoudness,
+                    temperature = settingsNow.ttsTemperature,
                 )
 
-                val playbackOutcome = speakWithStreamingFallback(
-                    turnId = turnId,
-                    spokenText = spokenText,
-                    ttsLanguage = ttsLanguage,
-                    ttsOptions = ttsOptions,
-                ) ?: return@launch
+                val playbackOutcome = if (
+                    effectiveSpeaker == SarvamVoiceConfig.MY_VOICE_SPEAKER_ID &&
+                    settingsNow.clonedVoiceId.isNotBlank() &&
+                    voiceCloneSynthesizer != null
+                ) {
+                    val clonedRes = runCatching {
+                        voiceCloneSynthesizer.invoke(
+                            currentApiKey,
+                            spokenText,
+                            ttsLanguage,
+                            settingsNow.clonedVoiceId,
+                        )
+                    }.getOrNull()
+                    val clonedBytes = (clonedRes as? AppResult.Success)?.value
+                        ?.let { com.dristi.app.data.voice.VoiceCloneClient.stripWavHeaderIfPresent(it) }
+                    if (clonedBytes != null && clonedBytes.isNotEmpty() && isCurrentTurn(turnId)) {
+                        onUsageTtsChars(spokenText.length)
+                        audioPlayer.playPcm(
+                            pcmBytes = clonedBytes,
+                            sampleRate = SarvamVoiceConfig.TTS_SAMPLE_RATE,
+                            onInterrupted = { Log.d(TAG, "Audio focus lost during cloned-voice playback") },
+                        )
+                    } else {
+                        Log.w(TAG, "Cloned voice synthesis unavailable; falling back to Bulbul TTS")
+                        speakWithStreamingFallback(
+                            turnId = turnId,
+                            spokenText = spokenText,
+                            ttsLanguage = ttsLanguage,
+                            ttsOptions = ttsOptions,
+                        ) ?: return@launch
+                    }
+                } else {
+                    speakWithStreamingFallback(
+                        turnId = turnId,
+                        spokenText = spokenText,
+                        ttsLanguage = ttsLanguage,
+                        ttsOptions = ttsOptions,
+                    ) ?: return@launch
+                }
 
                 if (!isCurrentTurn(turnId)) return@launch
 
                 when (playbackOutcome) {
                     AudioPlaybackResult.Completed, AudioPlaybackResult.Interrupted -> {
-                        audioCapture.setMuted(false)
+                        if (!pausedForAudioFocus.get()) {
+                            audioCapture.setMuted(false)
+                        }
                         _state.update {
                             it.copy(
                                 state = VoiceSessionState.LISTENING,
@@ -557,6 +932,8 @@ class VoiceSessionManager(
                                 },
                             )
                         }
+                        // Now that the turn has ended cleanly, execute any queued STT reconnect.
+                        applyPendingSttReconnectIfAny()
                     }
                     is AudioPlaybackResult.Failed -> {
                         failSession(playbackOutcome.error)
@@ -663,8 +1040,6 @@ class VoiceSessionManager(
                     return AudioPlaybackResult.Failed(pErr)
                 }
 
-                // Wait briefly for the remaining AudioTrack buffer to finish draining so the last
-                // spoken words and on-screen caption finish together before resuming LISTENING.
                 val remainingMs = (stream.writtenDurationMs() - stream.playbackPositionMs()).coerceIn(0L, 4_000L)
                 if (remainingMs > 60L && stream.playbackPositionMs() > 0L) {
                     var waited = 0L
@@ -793,7 +1168,13 @@ class VoiceSessionManager(
     private fun tearDownResources(finalState: VoiceSessionState?, error: AppError? = null) {
         flushStreamedSttSeconds()
         sessionActive.set(false)
+        pausedForAudioFocus.set(false)
+        pendingSttReconnectLanguage.set(null)
         cancelCurrentTurn()
+        reconnectJob?.cancel()
+        reconnectJob = null
+        sttCollectJob?.cancel()
+        sttCollectJob = null
         sessionJob?.cancel()
         sessionJob = null
         audioCapture.stop()
@@ -804,14 +1185,20 @@ class VoiceSessionManager(
         activeCallbacks = null
 
         if (finalState != null) {
+            val settings = currentSettings
             _state.value = VoiceSessionSnapshot(
                 state = finalState,
                 partialTranscript = "",
                 detectedLanguageCode = _state.value.detectedLanguageCode,
-                autoDetectLanguage = currentSettings.autoDetectLanguage,
-                outputMode = currentSettings.outputMode,
+                effectiveLanguageCode = SarvamVoiceConfig.normalizeLanguageCode(settings.languageCode),
+                autoDetectLanguage = settings.autoDetectLanguage && !settings.languageLocked,
+                languageLocked = settings.languageLocked,
+                outputMode = settings.outputMode,
+                sttMode = settings.sttMode,
+                ttsModel = settings.ttsModel,
+                ttsSpeaker = settings.ttsSpeaker,
                 error = error,
-                bargeInEnabled = currentSettings.bargeInEnabled,
+                bargeInEnabled = settings.bargeInEnabled,
                 activeTurnId = activeTurnId.get(),
             )
         }

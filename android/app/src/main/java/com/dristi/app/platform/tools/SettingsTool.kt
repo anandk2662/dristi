@@ -38,6 +38,10 @@ class SettingsTool(private val context: Context) : Tool {
         val intent = SettingsIntentFactory.buildSectionIntent(context, section)
             ?: return ToolResult.Failure(AppError.InvalidArguments(name, "Unsupported section '$section'"))
 
+        if (intent.resolveActivity(context.packageManager) == null) {
+            return ToolResult.Failure(AppError.ToolFailed(name, "No settings screen available for '$section'"))
+        }
+
         return try {
             context.startActivity(intent)
             ToolResult.Success("Opened $section settings.")

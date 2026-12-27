@@ -84,6 +84,7 @@ fun HistoryDrawerContent(
     onOpenScheduledTasks: () -> Unit,
     onOpenLively: () -> Unit,
     onOpenNotes: () -> Unit = {},
+    onOpenDocuments: () -> Unit = {},
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -208,6 +209,11 @@ fun HistoryDrawerContent(
                 iconRes = R.drawable.ic_edit_note,
                 label = stringResource(R.string.drawer_nav_notes),
                 onClick = onOpenNotes,
+            )
+            DrawerNavRow(
+                iconRes = R.drawable.ic_description,
+                label = stringResource(R.string.drawer_nav_documents),
+                onClick = onOpenDocuments,
             )
 
             Spacer(modifier = Modifier.height(8.dp))

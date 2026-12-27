@@ -124,6 +124,8 @@ fun ScheduledTasksScreen(
     onRefreshUpcoming: () -> Unit = {},
     onDismissDeviceItem: (DeviceItemEntity) -> Unit = {},
     onOpenClockForItem: (DeviceItemEntity) -> Unit = {},
+    onOpenSystemAlarms: () -> Unit = {},
+    onOpenSystemTimers: () -> Unit = {},
     onOpenCalendarEvent: (CalendarEventItem) -> Unit = {},
     onClearFormError: () -> Unit,
     onBackClick: () -> Unit,
@@ -240,21 +242,12 @@ fun ScheduledTasksScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                item(key = "upcoming_calendar") {
-                    UpcomingCalendarSection(
-                        hasPermission = uiState.hasCalendarPermission,
-                        events = uiState.upcomingEvents,
-                        onRequestPermission = {
-                            calendarPermLauncher.launch(Manifest.permission.READ_CALENDAR)
-                        },
-                        onEventClick = onOpenCalendarEvent,
-                    )
-                }
-                item(key = "on_this_device") {
-                    OnThisDeviceSection(
-                        items = uiState.deviceItems,
-                        onDismissOrDelete = onDismissDeviceItem,
-                        onOpenClock = onOpenClockForItem,
+                item(key = "online_hint") {
+                    Text(
+                        text = stringResource(R.string.scheduled_online_hint),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                     )
                 }
                 if (uiState.aiTasks.isEmpty()) {
@@ -297,20 +290,56 @@ fun ScheduledTasksScreen(
                 }
             }
         } else {
-            if (uiState.offlineTasks.isEmpty()) {
-                EmptyTasksPlaceholder(
-                    title = stringResource(R.string.scheduled_offline_empty_title),
-                    subtitle = stringResource(R.string.scheduled_offline_empty_subtitle),
-                    modifier = Modifier.padding(innerPadding),
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                item(key = "offline_hint") {
+                    Text(
+                        text = stringResource(R.string.scheduled_offline_hint),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
+                item(key = "system_clock") {
+                    SystemClockCard(
+                        nextAlarmMs = uiState.nextSystemAlarmMs,
+                        onOpenAlarms = onOpenSystemAlarms,
+                        onOpenTimers = onOpenSystemTimers,
+                    )
+                }
+                item(key = "upcoming_calendar") {
+                    UpcomingCalendarSection(
+                        hasPermission = uiState.hasCalendarPermission,
+                        events = uiState.upcomingEvents,
+                        onRequestPermission = {
+                            calendarPermLauncher.launch(Manifest.permission.READ_CALENDAR)
+                        },
+                        onEventClick = onOpenCalendarEvent,
+                    )
+                }
+                item(key = "on_this_device") {
+                    OnThisDeviceSection(
+                        items = uiState.deviceItems,
+                        onDismissOrDelete = onDismissDeviceItem,
+                        onOpenClock = onOpenClockForItem,
+                    )
+                }
+                if (uiState.offlineTasks.isEmpty()) {
+                    item(key = "empty_offline_tasks") {
+                        EmptyTasksPlaceholder(
+                            title = stringResource(R.string.scheduled_offline_empty_title),
+                            subtitle = stringResource(R.string.scheduled_offline_empty_subtitle),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 24.dp),
+                        )
+                    }
+                } else {
                     items(uiState.offlineTasks, key = { it.id }) { task ->
                         TaskRowCard(
                             title = task.title,
@@ -1073,6 +1102,51 @@ private fun buildScheduleSpec(
         ScheduleKind.DAILY -> ScheduleSpec(kind = kind, timeOfDayMinutes = timeOfDayMinutes)
         ScheduleKind.WEEKLY -> ScheduleSpec(kind = kind, dayOfWeek = dayOfWeek, timeOfDayMinutes = timeOfDayMinutes)
         ScheduleKind.INTERVAL -> ScheduleSpec(kind = kind, intervalMinutes = intervalText.toIntOrNull() ?: 60)
+    }
+}
+
+@Composable
+private fun SystemClockCard(
+    nextAlarmMs: Long?,
+    onOpenAlarms: () -> Unit,
+    onOpenTimers: () -> Unit,
+) {
+    val fmt = remember { DateTimeFormatter.ofPattern("EEE, MMM d · HH:mm", Locale.US) }
+    val alarmText = nextAlarmMs?.let { ms ->
+        val dt = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), ZoneId.systemDefault())
+        stringResource(R.string.system_clock_next_alarm, dt.format(fmt))
+    } ?: stringResource(R.string.system_clock_no_alarm)
+
+    Surface(
+        shape = RoundedCornerShape(DristiRadii.Card),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.system_clock_title),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = alarmText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onOpenAlarms) {
+                    Text(stringResource(R.string.system_clock_alarms_btn))
+                }
+                TextButton(onClick = onOpenTimers) {
+                    Text(stringResource(R.string.system_clock_timers_btn))
+                }
+            }
+        }
     }
 }
 

@@ -10,6 +10,7 @@ import com.dristi.app.core.error.toUserMessage
 import com.dristi.app.data.chat.ChatMessage
 import com.dristi.app.data.chat.ChatRepository
 import com.dristi.app.data.chat.Conversation
+import com.dristi.app.data.chat.ConversationVoiceSettingsEntity
 import com.dristi.app.data.chat.MessageStatus
 import com.dristi.app.data.chat.Role
 import com.dristi.app.data.chat.ToolCallRecord
@@ -24,10 +25,13 @@ import com.dristi.app.data.scheduler.OfflineTaskEntity
 import com.dristi.app.data.scheduler.ScheduledTaskEntity
 import com.dristi.app.data.scheduler.TaskRepository
 import com.dristi.app.data.settings.SettingsRepository
+import com.dristi.app.data.settings.VoiceSettings
+import com.dristi.app.data.voice.SarvamVoiceConfig
 import com.dristi.app.domain.chat.ChatEvent
 import com.dristi.app.domain.chat.ChatService
 import com.dristi.app.domain.lively.SttEngine
 import com.dristi.app.domain.tools.ActiveConversationElement
+import com.dristi.app.domain.voice.VoiceSettingsResolver
 import com.dristi.app.platform.documents.DocumentPreprocessor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -38,6 +42,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -66,7 +71,12 @@ data class ChatUiState(
     val chatOfflineTasks: List<OfflineTaskEntity> = emptyList(),
     val chatDeviceItems: List<DeviceItemEntity> = emptyList(),
     val chatNotes: List<NoteEntity> = emptyList(),
-)
+    val globalVoiceSettings: VoiceSettings = VoiceSettings(),
+    val chatVoiceOverride: ConversationVoiceSettingsEntity? = null,
+) {
+    val effectiveVoiceSettings: VoiceSettings
+        get() = VoiceSettingsResolver.merge(globalVoiceSettings, chatVoiceOverride)
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModel(
@@ -78,6 +88,7 @@ class ChatViewModel(
     private val documentPreprocessor: DocumentPreprocessor? = null,
     private val taskRepository: TaskRepository? = null,
     private val noteRepository: NoteRepository? = null,
+    private val translationProvider: com.dristi.app.domain.translate.TranslationProvider? = null,
 ) : ViewModel() {
 
     private val activeConversationId = MutableStateFlow<String?>(null)
@@ -104,6 +115,22 @@ class ChatViewModel(
             settingsRepository.sttEngine.collectLatest { engine ->
                 _uiState.update { it.copy(sttEngine = engine) }
             }
+        }
+
+        viewModelScope.launch {
+            settingsRepository.voiceSettings.collectLatest { voice ->
+                _uiState.update { it.copy(globalVoiceSettings = voice) }
+            }
+        }
+
+        viewModelScope.launch {
+            activeConversationId
+                .flatMapLatest { id ->
+                    if (id == null) flowOf(null) else chatRepository.observeVoiceSettings(id)
+                }
+                .collectLatest { override ->
+                    _uiState.update { it.copy(chatVoiceOverride = override) }
+                }
         }
 
         if (documentRepository != null) {
@@ -254,6 +281,65 @@ class ChatViewModel(
 
     fun dismissDictationError() {
         _uiState.update { it.copy(dictationError = null) }
+    }
+
+    fun setChatVoiceLanguage(languageCode: String, lock: Boolean?) {
+        val convId = activeConversationId.value ?: return
+        val isAuto = languageCode.equals(SarvamVoiceConfig.STT_LANGUAGE_AUTO, ignoreCase = true)
+        val canonical = if (isAuto) null else SarvamVoiceConfig.normalizeLanguageCode(languageCode)
+        viewModelScope.launch {
+            chatRepository.updateVoiceSettings(convId) { current ->
+                current.copy(
+                    languageCode = if (isAuto) current.languageCode else canonical,
+                    languageLocked = lock ?: if (isAuto) false else current.languageLocked,
+                )
+            }
+        }
+    }
+
+    fun setChatVoiceLanguageLocked(locked: Boolean) {
+        val convId = activeConversationId.value ?: return
+        viewModelScope.launch {
+            chatRepository.updateVoiceSettings(convId) { current ->
+                current.copy(languageLocked = locked)
+            }
+        }
+    }
+
+    fun setChatVoiceModel(modelId: String) {
+        val convId = activeConversationId.value ?: return
+        val model = SarvamVoiceConfig.SUPPORTED_TTS_MODELS.firstOrNull { it.id == modelId } ?: return
+        val resolvedSpeaker = SarvamVoiceConfig.pickSpeakerForLanguage(
+            modelId = model.id,
+            languageCode = _uiState.value.effectiveVoiceSettings.languageCode,
+            currentSpeakerId = null,
+        ).id
+        viewModelScope.launch {
+            chatRepository.updateVoiceSettings(convId) { current ->
+                current.copy(
+                    ttsModel = model.id,
+                    ttsSpeaker = resolvedSpeaker,
+                )
+            }
+        }
+    }
+
+    fun setChatVoiceSpeaker(speakerId: String) {
+        val convId = activeConversationId.value ?: return
+        val effectiveModel = _uiState.value.effectiveVoiceSettings.ttsModel
+        if (!SarvamVoiceConfig.isSpeakerCompatibleWithModel(effectiveModel, speakerId)) return
+        viewModelScope.launch {
+            chatRepository.updateVoiceSettings(convId) { current ->
+                current.copy(ttsSpeaker = speakerId.trim())
+            }
+        }
+    }
+
+    fun resetChatVoiceSettings() {
+        val convId = activeConversationId.value ?: return
+        viewModelScope.launch {
+            chatRepository.clearVoiceSettings(convId)
+        }
     }
 
     fun startNewChat() {
@@ -590,6 +676,37 @@ class ChatViewModel(
         }
     }
 
+    fun translateMessage(messageId: String, targetLanguageCode: String) {
+        val provider = translationProvider ?: return
+        val message = _uiState.value.messages.firstOrNull { it.id == messageId } ?: return
+        viewModelScope.launch {
+            val apiKey = settingsRepository.apiKey.first().trim()
+            if (apiKey.isEmpty()) {
+                _uiState.update { it.copy(error = AppError.MissingKey) }
+                return@launch
+            }
+            val result = withContext(Dispatchers.IO) {
+                provider.translate(
+                    apiKey = apiKey,
+                    text = message.text,
+                    targetLanguageCode = targetLanguageCode,
+                )
+            }
+            when (result) {
+                is com.dristi.app.core.error.AppResult.Success -> {
+                    chatRepository.saveMessageTranslation(
+                        messageId = messageId,
+                        translatedText = result.value.translatedText,
+                        translatedLanguage = targetLanguageCode,
+                    )
+                }
+                is com.dristi.app.core.error.AppResult.Failure -> {
+                    _uiState.update { it.copy(error = result.error) }
+                }
+            }
+        }
+    }
+
     class Factory(
         private val context: Context,
         private val chatRepository: ChatRepository,
@@ -599,6 +716,7 @@ class ChatViewModel(
         private val documentPreprocessor: DocumentPreprocessor? = null,
         private val taskRepository: TaskRepository? = null,
         private val noteRepository: NoteRepository? = null,
+        private val translationProvider: com.dristi.app.domain.translate.TranslationProvider? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -611,6 +729,7 @@ class ChatViewModel(
                 documentPreprocessor,
                 taskRepository,
                 noteRepository,
+                translationProvider,
             ) as T
     }
 

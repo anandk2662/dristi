@@ -246,6 +246,9 @@ class OpenSettingsPanelTool(
             ?: return ToolResult.Failure(AppError.InvalidArguments(name, "Missing 'panel'"))
         val intent = SettingsIntentFactory.buildPanelIntent(context, panel)
             ?: return ToolResult.Failure(AppError.InvalidArguments(name, "Unsupported panel '$panel'"))
+        if (intent.resolveActivity(context.packageManager) == null) {
+            return ToolResult.Failure(AppError.ToolFailed(name, "No panel available for '$panel'"))
+        }
         return try {
             context.startActivity(intent)
             ToolResult.Success("Opened $panel panel.")

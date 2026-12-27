@@ -40,6 +40,8 @@ data class ChatMessage(
     val status: MessageStatus,
     val reasoning: String? = null,
     val toolCalls: List<ToolCallRecord> = emptyList(),
+    val translatedText: String? = null,
+    val translatedLanguage: String? = null,
 )
 
 data class Conversation(

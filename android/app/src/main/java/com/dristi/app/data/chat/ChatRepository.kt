@@ -40,6 +40,39 @@ class ChatRepository(
     suspend fun getMessagesOnce(conversationId: String): List<ChatMessage> =
         dao.getMessagesOnce(conversationId).map { it.toDomain() }
 
+    fun observeVoiceSettings(conversationId: String): Flow<ConversationVoiceSettingsEntity?> =
+        dao.observeVoiceSettings(conversationId)
+
+    suspend fun getVoiceSettings(conversationId: String): ConversationVoiceSettingsEntity? =
+        dao.getVoiceSettings(conversationId)
+
+    suspend fun saveVoiceSettings(settings: ConversationVoiceSettingsEntity) {
+        if (!settings.hasAnyOverride) {
+            dao.deleteVoiceSettings(settings.conversationId)
+        } else {
+            dao.upsertVoiceSettings(settings.copy(updatedAt = clock()))
+        }
+    }
+
+    suspend fun updateVoiceSettings(
+        conversationId: String,
+        transform: (ConversationVoiceSettingsEntity) -> ConversationVoiceSettingsEntity,
+    ): ConversationVoiceSettingsEntity {
+        val current = dao.getVoiceSettings(conversationId)
+            ?: ConversationVoiceSettingsEntity(conversationId = conversationId, updatedAt = clock())
+        val updated = transform(current).copy(conversationId = conversationId, updatedAt = clock())
+        if (!updated.hasAnyOverride) {
+            dao.deleteVoiceSettings(conversationId)
+        } else {
+            dao.upsertVoiceSettings(updated)
+        }
+        return updated
+    }
+
+    suspend fun clearVoiceSettings(conversationId: String) {
+        dao.deleteVoiceSettings(conversationId)
+    }
+
     suspend fun createConversation(title: String = DEFAULT_TITLE): Conversation {
         val now = clock()
         val entity = ConversationEntity(
@@ -163,6 +196,18 @@ class ChatRepository(
         dao.touchConversation(conversationId, now)
     }
 
+    suspend fun saveMessageTranslation(
+        messageId: String,
+        translatedText: String?,
+        translatedLanguage: String?,
+    ) {
+        dao.updateMessageTranslation(
+            id = messageId,
+            translatedText = translatedText?.takeIf { it.isNotBlank() },
+            translatedLanguage = translatedLanguage?.takeIf { it.isNotBlank() },
+        )
+    }
+
     private fun MessageWithDetails.toDomain(): ChatMessage = ChatMessage(
         id = message.id,
         role = runCatching { Role.valueOf(message.role) }.getOrDefault(Role.ASSISTANT),
@@ -170,6 +215,8 @@ class ChatRepository(
         timestamp = message.createdAt,
         status = runCatching { MessageStatus.valueOf(message.status) }.getOrDefault(MessageStatus.COMPLETE),
         reasoning = message.reasoning,
+        translatedText = message.translatedText,
+        translatedLanguage = message.translatedLanguage,
         toolCalls = toolCalls
             .sortedBy { it.orderIndex }
             .map { tc ->

@@ -8,8 +8,13 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [ConversationEntity::class, MessageEntity::class, MessageToolCallEntity::class],
-    version = 2,
+    entities = [
+        ConversationEntity::class,
+        MessageEntity::class,
+        MessageToolCallEntity::class,
+        ConversationVoiceSettingsEntity::class,
+    ],
+    version = 4,
     exportSchema = false,
 )
 abstract class ChatDatabase : RoomDatabase() {
@@ -46,10 +51,37 @@ abstract class ChatDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `conversation_voice_settings` (
+                        `conversationId` TEXT NOT NULL,
+                        `ttsModel` TEXT,
+                        `ttsSpeaker` TEXT,
+                        `languageCode` TEXT,
+                        `languageLocked` INTEGER,
+                        `outputMode` TEXT,
+                        `sttMode` TEXT,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`conversationId`),
+                        FOREIGN KEY(`conversationId`) REFERENCES `conversations`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN translatedText TEXT")
+                db.execSQL("ALTER TABLE messages ADD COLUMN translatedLanguage TEXT")
+            }
+        }
+
         fun create(context: Context): ChatDatabase =
             Room.databaseBuilder(context.applicationContext, ChatDatabase::class.java, DB_NAME)
-                .addMigrations(MIGRATION_1_2)
-                .fallbackToDestructiveMigration(dropAllTables = true)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }

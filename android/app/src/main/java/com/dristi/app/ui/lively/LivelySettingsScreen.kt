@@ -31,7 +31,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -97,16 +96,28 @@ fun LivelySettingsScreen(
     var showTtsModelDialog by remember { mutableStateOf(false) }
     var showOutputModeDialog by remember { mutableStateOf(false) }
     var showSttModeDialog by remember { mutableStateOf(false) }
-    var showCustomSpeakerDialog by remember { mutableStateOf(false) }
     var showVoiceCustomizeSheet by remember { mutableStateOf(false) }
     var showVoiceLlmDialog by remember { mutableStateOf(false) }
-    var showVideoModelDialog by remember { mutableStateOf(false) }
     var showAiModeDialog by remember { mutableStateOf(false) }
     var showDetectionModeDialog by remember { mutableStateOf(false) }
     var showDetectionEngineDialog by remember { mutableStateOf(false) }
     var showCropModeDialog by remember { mutableStateOf(false) }
 
-    val availableSpeakers = SarvamVoiceConfig.speakersForModel(uiState.ttsModel)
+    val availableSpeakers = remember(uiState.ttsModel, uiState.clonedVoiceId) {
+        val base = SarvamVoiceConfig.speakersForModel(uiState.ttsModel)
+        if (uiState.clonedVoiceId.isNotBlank()) {
+            listOf(
+                SarvamVoiceConfig.TtsSpeakerOption(
+                    id = SarvamVoiceConfig.MY_VOICE_SPEAKER_ID,
+                    displayName = "My voice (Clone)",
+                    gender = "custom",
+                    languageHint = uiState.languageCode,
+                ),
+            ) + base
+        } else {
+            base
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose { onStopPreview() }
@@ -160,10 +171,12 @@ fun LivelySettingsScreen(
         ) {
             // 1. Voice & Speech
             LivelySection(title = stringResource(R.string.lively_settings_section_voice)) {
+                val currentModel = SarvamVoiceConfig.SUPPORTED_TTS_MODELS.firstOrNull { it.id == uiState.ttsModel }
+                val langCount = currentModel?.supportedLanguages?.size ?: SarvamVoiceConfig.ALL_SUPPORTED_LANGUAGES.size
                 LivelyRow(
                     leadingPainter = painterResource(R.drawable.ic_mic),
                     label = stringResource(R.string.lively_voice_model),
-                    subtitle = uiState.ttsModel,
+                    subtitle = "${uiState.ttsModel} · $langCount languages",
                     value = SarvamVoiceConfig.modelDisplayName(uiState.ttsModel),
                     onClick = { showTtsModelDialog = true },
                 )
@@ -305,9 +318,9 @@ fun LivelySettingsScreen(
                                 )
                                 Text(
                                     text = buildString {
-                                        append(speaker.id)
-                                        append(" · ")
                                         append(speaker.gender)
+                                        append(" · ")
+                                        append(SarvamVoiceConfig.languageDisplayName(speaker.languageHint))
                                         if (isCached) append(" · Cached")
                                     },
                                     style = MaterialTheme.typography.labelSmall,
@@ -358,46 +371,10 @@ fun LivelySettingsScreen(
                         }
                     }
 
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        modifier = Modifier.padding(start = 56.dp),
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                            .clickable(role = Role.Button) { showCustomSpeakerDialog = true }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.lively_custom_speaker_row),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            val isCustom = availableSpeakers.none { it.id == uiState.ttsSpeaker }
-                            if (isCustom) {
-                                Text(
-                                    text = uiState.ttsSpeaker,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        Icon(
-                            painter = painterResource(R.drawable.ic_chevron_right),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
                 }
             }
 
-            // 3. Models
+            // 3. Models (picker only — no free-text ID fields)
             LivelySection(title = stringResource(R.string.lively_settings_section_models)) {
                 LivelyRow(
                     leadingPainter = painterResource(R.drawable.ic_live),
@@ -412,8 +389,9 @@ fun LivelySettingsScreen(
                 LivelyRow(
                     leadingPainter = painterResource(R.drawable.ic_videocam),
                     label = stringResource(R.string.lively_settings_video_model_label),
-                    value = uiState.videoModel.ifBlank { stringResource(R.string.lively_coming_soon) },
-                    onClick = { showVideoModelDialog = true },
+                    subtitle = stringResource(R.string.lively_settings_video_model_coming_soon),
+                    value = stringResource(R.string.lively_coming_soon),
+                    onClick = {},
                 )
             }
 
@@ -502,10 +480,13 @@ fun LivelySettingsScreen(
         OptionPickerDialog(
             title = stringResource(R.string.lively_voice_model),
             options = SarvamVoiceConfig.SUPPORTED_TTS_MODELS.map { model ->
+                val langNames = model.supportedLanguages.joinToString(", ") { code ->
+                    SarvamVoiceConfig.languageDisplayName(code)
+                }
                 PickerOption(
                     value = model.id,
                     title = model.displayName,
-                    subtitle = "${model.id} · ${model.subtitle}",
+                    subtitle = "${model.subtitle}\n${stringResource(R.string.lively_model_languages_fmt, langNames)}",
                 )
             },
             selectedValue = uiState.ttsModel,
@@ -565,45 +546,27 @@ fun LivelySettingsScreen(
         )
     }
 
-    if (showCustomSpeakerDialog) {
-        TextValueDialog(
-            title = stringResource(R.string.settings_voice_custom_speaker_label),
-            initialValue = uiState.ttsSpeaker,
-            helperText = stringResource(R.string.settings_voice_custom_speaker_helper),
-            allowBlank = false,
-            onSave = {
-                onSelectSpeaker(it)
-                showCustomSpeakerDialog = false
-            },
-            onDismiss = { showCustomSpeakerDialog = false },
-        )
-    }
-
     if (showVoiceLlmDialog) {
-        TextValueDialog(
+        OptionPickerDialog(
             title = stringResource(R.string.settings_voice_model_label),
-            initialValue = uiState.voiceLlmModel,
-            helperText = SarvamVoiceConfig.VOICE_LLM_MODEL,
-            allowBlank = false,
-            onSave = {
+            options = listOf(
+                PickerOption(
+                    value = SarvamVoiceConfig.VOICE_LLM_MODEL,
+                    title = stringResource(R.string.settings_voice_llm_conversations),
+                    subtitle = SarvamVoiceConfig.VOICE_LLM_MODEL,
+                ),
+                PickerOption(
+                    value = "sarvam-105b",
+                    title = stringResource(R.string.settings_voice_llm_standard),
+                    subtitle = "sarvam-105b",
+                ),
+            ),
+            selectedValue = uiState.voiceLlmModel,
+            onSelect = {
                 onSaveVoiceLlmModel(it)
                 showVoiceLlmDialog = false
             },
             onDismiss = { showVoiceLlmDialog = false },
-        )
-    }
-
-    if (showVideoModelDialog) {
-        TextValueDialog(
-            title = stringResource(R.string.lively_settings_video_model_label),
-            initialValue = uiState.videoModel,
-            helperText = stringResource(R.string.lively_settings_video_model_helper),
-            allowBlank = true,
-            onSave = {
-                onSaveVideoModel(it)
-                showVideoModelDialog = false
-            },
-            onDismiss = { showVideoModelDialog = false },
         )
     }
 
@@ -981,51 +944,6 @@ private fun <T> OptionPickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_close))
-            }
-        },
-    )
-}
-
-@Composable
-private fun TextValueDialog(
-    title: String,
-    initialValue: String,
-    helperText: String,
-    allowBlank: Boolean,
-    onSave: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var draft by remember(initialValue) { mutableStateOf(initialValue) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = {
-            Text(text = title, style = MaterialTheme.typography.titleLarge)
-        },
-        text = {
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it },
-                supportingText = { Text(helperText) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val trimmed = draft.trim()
-                    if (allowBlank || trimmed.isNotEmpty()) {
-                        onSave(trimmed)
-                    }
-                },
-            ) {
-                Text(stringResource(R.string.action_save))
-            }
-        },
-        dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text(stringResource(R.string.action_close))
             }

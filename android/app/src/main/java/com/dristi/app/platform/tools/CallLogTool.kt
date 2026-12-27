@@ -42,7 +42,7 @@ class CallLogTool(
             return ToolResult.Failure(AppError.PermissionDenied(permission))
         }
 
-        val limit = (args["limit"] as? JsonPrimitive)?.intOrNull ?: 10
+        val limit = ((args["limit"] as? JsonPrimitive)?.intOrNull ?: 10).coerceIn(1, 50)
         val projection = arrayOf(
             CallLog.Calls.CACHED_NAME,
             CallLog.Calls.NUMBER,
@@ -53,32 +53,38 @@ class CallLogTool(
         val dateFormat = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
         val entries = mutableListOf<String>()
 
-        context.contentResolver.query(
-            CallLog.Calls.CONTENT_URI,
-            projection,
-            null,
-            null,
-            "${CallLog.Calls.DATE} DESC",
-        )?.use { cursor ->
-            val nameIdx = cursor.getColumnIndexOrThrow(CallLog.Calls.CACHED_NAME)
-            val numIdx = cursor.getColumnIndexOrThrow(CallLog.Calls.NUMBER)
-            val typeIdx = cursor.getColumnIndexOrThrow(CallLog.Calls.TYPE)
-            val dateIdx = cursor.getColumnIndexOrThrow(CallLog.Calls.DATE)
-            val durationIdx = cursor.getColumnIndexOrThrow(CallLog.Calls.DURATION)
-            while (cursor.moveToNext() && entries.size < limit) {
-                val number = cursor.getString(numIdx).orEmpty()
-                val label = cursor.getString(nameIdx)?.takeIf { it.isNotBlank() } ?: number
-                val type = when (cursor.getInt(typeIdx)) {
-                    CallLog.Calls.INCOMING_TYPE -> "Incoming"
-                    CallLog.Calls.OUTGOING_TYPE -> "Outgoing"
-                    CallLog.Calls.MISSED_TYPE -> "Missed"
-                    CallLog.Calls.REJECTED_TYPE -> "Rejected"
-                    else -> "Other"
+        try {
+            context.contentResolver.query(
+                CallLog.Calls.CONTENT_URI,
+                projection,
+                null,
+                null,
+                "${CallLog.Calls.DATE} DESC",
+            )?.use { cursor ->
+                val nameIdx = cursor.getColumnIndexOrThrow(CallLog.Calls.CACHED_NAME)
+                val numIdx = cursor.getColumnIndexOrThrow(CallLog.Calls.NUMBER)
+                val typeIdx = cursor.getColumnIndexOrThrow(CallLog.Calls.TYPE)
+                val dateIdx = cursor.getColumnIndexOrThrow(CallLog.Calls.DATE)
+                val durationIdx = cursor.getColumnIndexOrThrow(CallLog.Calls.DURATION)
+                while (cursor.moveToNext() && entries.size < limit) {
+                    val number = cursor.getString(numIdx).orEmpty()
+                    val label = cursor.getString(nameIdx)?.takeIf { it.isNotBlank() } ?: number
+                    val type = when (cursor.getInt(typeIdx)) {
+                        CallLog.Calls.INCOMING_TYPE -> "Incoming"
+                        CallLog.Calls.OUTGOING_TYPE -> "Outgoing"
+                        CallLog.Calls.MISSED_TYPE -> "Missed"
+                        CallLog.Calls.REJECTED_TYPE -> "Rejected"
+                        else -> "Other"
+                    }
+                    val date = dateFormat.format(Date(cursor.getLong(dateIdx)))
+                    val duration = cursor.getLong(durationIdx)
+                    entries.add("$type · $label ($number) · $date · ${duration}s")
                 }
-                val date = dateFormat.format(Date(cursor.getLong(dateIdx)))
-                val duration = cursor.getLong(durationIdx)
-                entries.add("$type · $label ($number) · $date · ${duration}s")
             }
+        } catch (_: SecurityException) {
+            return ToolResult.Failure(AppError.PermissionDenied(permission))
+        } catch (e: Exception) {
+            return ToolResult.Failure(AppError.ToolFailed(name, e.message ?: "Failed to read call log"))
         }
 
         return if (entries.isEmpty()) {
