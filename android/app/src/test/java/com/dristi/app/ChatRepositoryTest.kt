@@ -3,6 +3,7 @@ package com.dristi.app
 import com.dristi.app.data.chat.ChatDao
 import com.dristi.app.data.chat.ChatRepository
 import com.dristi.app.data.chat.ConversationEntity
+import com.dristi.app.data.chat.ConversationVoiceSettingsEntity
 import com.dristi.app.data.chat.ConversationWithPreview
 import com.dristi.app.data.chat.MessageEntity
 import com.dristi.app.data.chat.MessageStatus
@@ -27,6 +28,7 @@ class ChatRepositoryTest {
         private val conversations = MutableStateFlow<List<ConversationEntity>>(emptyList())
         private val messages = MutableStateFlow<List<MessageEntity>>(emptyList())
         private val toolCalls = MutableStateFlow<List<MessageToolCallEntity>>(emptyList())
+        private val voiceSettings = MutableStateFlow<Map<String, ConversationVoiceSettingsEntity>>(emptyMap())
 
         override fun observeConversations(): Flow<List<ConversationWithPreview>> =
             conversations.map { list ->
@@ -116,6 +118,20 @@ class ChatRepositoryTest {
                         toolCalls = toolCalls.value.filter { it.messageId == msg.id },
                     )
                 }
+
+        override fun observeVoiceSettings(conversationId: String): Flow<ConversationVoiceSettingsEntity?> =
+            voiceSettings.map { it[conversationId] }
+
+        override suspend fun getVoiceSettings(conversationId: String): ConversationVoiceSettingsEntity? =
+            voiceSettings.value[conversationId]
+
+        override suspend fun upsertVoiceSettings(settings: ConversationVoiceSettingsEntity) {
+            voiceSettings.value = voiceSettings.value + (settings.conversationId to settings)
+        }
+
+        override suspend fun deleteVoiceSettings(conversationId: String) {
+            voiceSettings.value = voiceSettings.value - conversationId
+        }
     }
 
     @Test

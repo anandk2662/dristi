@@ -33,15 +33,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.Button
@@ -50,6 +53,7 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +61,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
@@ -96,6 +101,7 @@ import com.dristi.app.R
 import com.dristi.app.data.chat.MessageStatus
 import com.dristi.app.data.documents.DocumentStatus
 import com.dristi.app.data.scheduler.DeviceItemKind
+import com.dristi.app.data.voice.SarvamVoiceConfig
 import com.dristi.app.data.voice.SttSessionFactory
 import com.dristi.app.domain.lively.SttEngine
 import com.dristi.app.domain.scheduler.ScheduleCalculator
@@ -148,6 +154,11 @@ fun ChatScreen(
     onDismissDictationError: () -> Unit = {},
     onMicPermissionDenied: () -> Unit = {},
     onDismissMicPermissionBanner: () -> Unit = {},
+    onSetChatVoiceLanguage: (String, Boolean?) -> Unit = { _, _ -> },
+    onSetChatVoiceLanguageLocked: (Boolean) -> Unit = {},
+    onSetChatVoiceModel: (String) -> Unit = {},
+    onSetChatVoiceSpeaker: (String) -> Unit = {},
+    onResetChatVoiceSettings: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -193,6 +204,7 @@ fun ChatScreen(
     var showChatMenu by remember { mutableStateOf(false) }
     var showChatFilesSheet by remember { mutableStateOf(false) }
     var showChatSchedulesSheet by remember { mutableStateOf(false) }
+    var showChatVoiceSheet by remember { mutableStateOf(false) }
     var pendingCameraPath by rememberSaveable { mutableStateOf<String?>(null) }
 
     val attachDocumentLauncher = rememberLauncherForActivityResult(
@@ -425,6 +437,20 @@ fun ChatScreen(
                                 onClick = {
                                     showChatMenu = false
                                     showChatSchedulesSheet = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.chat_menu_voice)) },
+                                leadingIcon = {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_record_voice_over),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                onClick = {
+                                    showChatMenu = false
+                                    showChatVoiceSheet = true
                                 },
                             )
                         }
@@ -688,6 +714,24 @@ fun ChatScreen(
                     showChatSchedulesSheet = false
                     onOpenScheduledTasks()
                 },
+            )
+        }
+    }
+
+    if (showChatVoiceSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showChatVoiceSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            ChatVoiceSettingsSheetContent(
+                uiState = uiState,
+                onSetLanguage = onSetChatVoiceLanguage,
+                onSetLanguageLocked = onSetChatVoiceLanguageLocked,
+                onSetModel = onSetChatVoiceModel,
+                onSetSpeaker = onSetChatVoiceSpeaker,
+                onResetToGlobal = onResetChatVoiceSettings,
             )
         }
     }
@@ -1236,3 +1280,277 @@ private fun engineDisplayLabel(engine: SttEngine): String = stringResource(
         SttEngine.SARVAM -> R.string.dictation_engine_sarvam
     },
 )
+
+@Composable
+private fun ChatVoiceSettingsSheetContent(
+    uiState: ChatUiState,
+    onSetLanguage: (String, Boolean?) -> Unit,
+    onSetLanguageLocked: (Boolean) -> Unit,
+    onSetModel: (String) -> Unit,
+    onSetSpeaker: (String) -> Unit,
+    onResetToGlobal: () -> Unit,
+) {
+    val effective = uiState.effectiveVoiceSettings
+    val hasOverride = uiState.chatVoiceOverride?.hasAnyOverride == true
+    val hasConversation = !uiState.conversationId.isNullOrBlank()
+    val speakers = remember(effective.ttsModel) {
+        SarvamVoiceConfig.speakersForModel(effective.ttsModel)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.chat_voice_sheet_title),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(
+                        when {
+                            !hasConversation -> R.string.chat_voice_new_chat_note
+                            hasOverride -> R.string.chat_voice_using_custom
+                            else -> R.string.chat_voice_using_global
+                        },
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (hasOverride && hasConversation) {
+                TextButton(onClick = onResetToGlobal) {
+                    Text(stringResource(R.string.chat_voice_use_global))
+                }
+            }
+        }
+
+        // Language + Lock
+        Text(
+            text = stringResource(R.string.chat_voice_language_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = hasConversation, role = Role.Switch) {
+                        onSetLanguageLocked(!effective.languageLocked)
+                    }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Lock,
+                    contentDescription = null,
+                    tint = if (effective.languageLocked) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = stringResource(R.string.lively_lang_lock_toggle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = effective.languageLocked,
+                    onCheckedChange = onSetLanguageLocked,
+                    enabled = hasConversation,
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 180.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            SarvamVoiceConfig.LANGUAGE_CATALOG.forEach { lang ->
+                val selected = effective.languageCode.equals(lang.code, ignoreCase = true)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(enabled = hasConversation, role = Role.Button) {
+                            onSetLanguage(lang.code, effective.languageLocked)
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${lang.nativeName} · ${lang.englishName}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        // TTS Model (shows supported languages)
+        Text(
+            text = stringResource(R.string.chat_voice_model_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SarvamVoiceConfig.SUPPORTED_TTS_MODELS.forEach { model ->
+                val selected = effective.ttsModel == model.id
+                val langNames = model.supportedLanguages.joinToString(", ") {
+                    SarvamVoiceConfig.languageDisplayName(it)
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(enabled = hasConversation, role = Role.Button) {
+                            onSetModel(model.id)
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = model.displayName,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.lively_model_languages_fmt, langNames),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        // Speaker picker
+        Text(
+            text = stringResource(R.string.chat_voice_speaker_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 220.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            speakers.forEach { speaker ->
+                val selected = effective.ttsSpeaker == speaker.id
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(enabled = hasConversation, role = Role.Button) {
+                            onSetSpeaker(speaker.id)
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = speaker.displayName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "${speaker.gender} · ${SarvamVoiceConfig.languageDisplayName(speaker.languageHint)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

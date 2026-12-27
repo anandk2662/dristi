@@ -40,6 +40,39 @@ class ChatRepository(
     suspend fun getMessagesOnce(conversationId: String): List<ChatMessage> =
         dao.getMessagesOnce(conversationId).map { it.toDomain() }
 
+    fun observeVoiceSettings(conversationId: String): Flow<ConversationVoiceSettingsEntity?> =
+        dao.observeVoiceSettings(conversationId)
+
+    suspend fun getVoiceSettings(conversationId: String): ConversationVoiceSettingsEntity? =
+        dao.getVoiceSettings(conversationId)
+
+    suspend fun saveVoiceSettings(settings: ConversationVoiceSettingsEntity) {
+        if (!settings.hasAnyOverride) {
+            dao.deleteVoiceSettings(settings.conversationId)
+        } else {
+            dao.upsertVoiceSettings(settings.copy(updatedAt = clock()))
+        }
+    }
+
+    suspend fun updateVoiceSettings(
+        conversationId: String,
+        transform: (ConversationVoiceSettingsEntity) -> ConversationVoiceSettingsEntity,
+    ): ConversationVoiceSettingsEntity {
+        val current = dao.getVoiceSettings(conversationId)
+            ?: ConversationVoiceSettingsEntity(conversationId = conversationId, updatedAt = clock())
+        val updated = transform(current).copy(conversationId = conversationId, updatedAt = clock())
+        if (!updated.hasAnyOverride) {
+            dao.deleteVoiceSettings(conversationId)
+        } else {
+            dao.upsertVoiceSettings(updated)
+        }
+        return updated
+    }
+
+    suspend fun clearVoiceSettings(conversationId: String) {
+        dao.deleteVoiceSettings(conversationId)
+    }
+
     suspend fun createConversation(title: String = DEFAULT_TITLE): Conversation {
         val now = clock()
         val entity = ConversationEntity(

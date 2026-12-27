@@ -2,6 +2,8 @@ package com.dristi.app.domain.voice
 
 import com.dristi.app.core.error.AppError
 import com.dristi.app.data.chat.ToolCallRecord
+import com.dristi.app.data.voice.SarvamVoiceConfig
+import com.dristi.app.data.voice.SttMode
 import com.dristi.app.data.voice.VoiceOutputMode
 
 enum class VoiceSessionState {
@@ -22,8 +24,13 @@ data class VoiceSessionSnapshot(
     val state: VoiceSessionState = VoiceSessionState.IDLE,
     val partialTranscript: String = "",
     val detectedLanguageCode: String? = null,
+    val effectiveLanguageCode: String = "en-IN",
     val autoDetectLanguage: Boolean = true,
+    val languageLocked: Boolean = false,
     val outputMode: VoiceOutputMode = VoiceOutputMode.NATIVE,
+    val sttMode: SttMode = SttMode.TRANSCRIBE,
+    val ttsModel: String = SarvamVoiceConfig.TTS_MODEL_V4_FLASH,
+    val ttsSpeaker: String = SarvamVoiceConfig.DEFAULT_TTS_SPEAKER,
     val error: AppError? = null,
     val bargeInEnabled: Boolean = true,
     val activeTurnId: Long = 0L,

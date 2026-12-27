@@ -36,6 +36,7 @@ data class VoiceSettings(
     val ttsSpeaker: String = SarvamVoiceConfig.DEFAULT_TTS_SPEAKER,
     val languageCode: String = SettingsRepository.DEFAULT_LANGUAGE,
     val autoDetectLanguage: Boolean = true,
+    val languageLocked: Boolean = false,
     val outputMode: VoiceOutputMode = VoiceOutputMode.NATIVE,
     val sttMode: SttMode = SttMode.TRANSCRIBE,
     val ttsPace: Float = SarvamVoiceConfig.DEFAULT_TTS_PACE,
@@ -66,6 +67,7 @@ class SettingsRepository(
     private val keyTtsModel = stringPreferencesKey("tts_model")
     private val keyTtsSpeaker = stringPreferencesKey("tts_speaker")
     private val keyAutoDetectLang = booleanPreferencesKey("voice_auto_detect_lang")
+    private val keyLanguageLocked = booleanPreferencesKey("voice_language_locked")
     private val keyOutputMode = stringPreferencesKey("voice_output_mode")
     private val keySttMode = stringPreferencesKey("lively_stt_mode")
     private val keyTtsPace = floatPreferencesKey("tts_pace")
@@ -153,6 +155,7 @@ class SettingsRepository(
             languageCode = prefs[keyLanguageCode]?.takeIf { it in SUPPORTED_LANGUAGE_CODES }
                 ?: DEFAULT_LANGUAGE,
             autoDetectLanguage = prefs[keyAutoDetectLang] ?: true,
+            languageLocked = prefs[keyLanguageLocked] ?: false,
             outputMode = savedOutputMode,
             sttMode = savedSttMode,
             ttsPace = (prefs[keyTtsPace] ?: SarvamVoiceConfig.DEFAULT_TTS_PACE)
@@ -257,6 +260,16 @@ class SettingsRepository(
     suspend fun setAutoDetectLanguage(enabled: Boolean) {
         context.settingsDataStore.edit { prefs ->
             prefs[keyAutoDetectLang] = enabled
+            if (enabled) {
+                prefs[keyLanguageLocked] = false
+            }
+        }
+    }
+
+    suspend fun setLanguageLocked(locked: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[keyLanguageLocked] = locked
+            prefs[keyAutoDetectLang] = !locked
         }
     }
 
