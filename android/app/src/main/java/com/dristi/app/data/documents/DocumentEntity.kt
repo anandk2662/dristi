@@ -36,6 +36,8 @@ data class DocumentEntity(
     val extractFormat: String? = null,
     val classificationJson: String? = null,
     val splitJson: String? = null,
+    val translatedMarkdown: String? = null,
+    val translatedLanguage: String? = null,
     val pageCount: Int? = null,
     val error: String? = null,
     val conversationId: String? = null,

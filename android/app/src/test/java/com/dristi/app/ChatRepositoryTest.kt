@@ -86,6 +86,20 @@ class ChatRepositoryTest {
             }
         }
 
+        override suspend fun updateMessageTranslation(
+            id: String,
+            translatedText: String?,
+            translatedLanguage: String?,
+        ) {
+            messages.value = messages.value.map {
+                if (it.id == id) {
+                    it.copy(translatedText = translatedText, translatedLanguage = translatedLanguage)
+                } else {
+                    it
+                }
+            }
+        }
+
         override suspend fun renameConversation(id: String, title: String, now: Long) {
             conversations.value = conversations.value.map {
                 if (it.id == id) it.copy(title = title, updatedAt = now) else it

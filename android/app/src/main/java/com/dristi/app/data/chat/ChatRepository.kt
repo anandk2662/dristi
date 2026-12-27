@@ -196,6 +196,18 @@ class ChatRepository(
         dao.touchConversation(conversationId, now)
     }
 
+    suspend fun saveMessageTranslation(
+        messageId: String,
+        translatedText: String?,
+        translatedLanguage: String?,
+    ) {
+        dao.updateMessageTranslation(
+            id = messageId,
+            translatedText = translatedText?.takeIf { it.isNotBlank() },
+            translatedLanguage = translatedLanguage?.takeIf { it.isNotBlank() },
+        )
+    }
+
     private fun MessageWithDetails.toDomain(): ChatMessage = ChatMessage(
         id = message.id,
         role = runCatching { Role.valueOf(message.role) }.getOrDefault(Role.ASSISTANT),
@@ -203,6 +215,8 @@ class ChatRepository(
         timestamp = message.createdAt,
         status = runCatching { MessageStatus.valueOf(message.status) }.getOrDefault(MessageStatus.COMPLETE),
         reasoning = message.reasoning,
+        translatedText = message.translatedText,
+        translatedLanguage = message.translatedLanguage,
         toolCalls = toolCalls
             .sortedBy { it.orderIndex }
             .map { tc ->

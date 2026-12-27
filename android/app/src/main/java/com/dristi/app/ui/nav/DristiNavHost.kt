@@ -180,6 +180,7 @@ fun DristiNavHost(
                     documentPreprocessor = container.documentPreprocessor,
                     taskRepository = container.taskRepository,
                     noteRepository = container.noteRepository,
+                    translationProvider = container.translationProvider,
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -232,6 +233,7 @@ fun DristiNavHost(
                 onSetChatVoiceModel = viewModel::setChatVoiceModel,
                 onSetChatVoiceSpeaker = viewModel::setChatVoiceSpeaker,
                 onResetChatVoiceSettings = viewModel::resetChatVoiceSettings,
+                onTranslateMessage = viewModel::translateMessage,
             )
         }
 
@@ -307,6 +309,7 @@ fun DristiNavHost(
                 factory = DocumentsViewModel.Factory(
                     documentRepository = container.documentRepository,
                     documentPreprocessor = container.documentPreprocessor,
+                    translationProvider = container.translationProvider,
                 ),
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -319,6 +322,7 @@ fun DristiNavHost(
                 onExtractFields = viewModel::extractFields,
                 onClassifyDocument = viewModel::classifyDocument,
                 onSplitDocument = viewModel::splitDocument,
+                onTranslateDocument = viewModel::translateDocument,
                 parseExtractedFields = viewModel::parseExtractedFields,
                 parseClassifyResult = viewModel::parseClassifyResult,
                 parseSplitResult = viewModel::parseSplitResult,
@@ -357,6 +361,21 @@ fun DristiNavHost(
                 sttSessionFactory = container.sttClient,
                 dictateEngine = container.sarvamDictateClient,
                 apiKeyProvider = noteApiKeyProvider,
+                onTranslateText = { text, targetLang ->
+                    val key = container.settingsRepository.apiKey.first().trim()
+                    if (key.isEmpty()) {
+                        null
+                    } else {
+                        val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            container.translationProvider.translate(
+                                apiKey = key,
+                                text = text,
+                                targetLanguageCode = targetLang,
+                            )
+                        }
+                        (res as? com.dristi.app.core.error.AppResult.Success)?.value?.translatedText
+                    }
+                },
                 onSaveNote = viewModel::saveNote,
                 onDeleteNote = viewModel::deleteNote,
                 onClearFormError = viewModel::clearFormError,
@@ -486,6 +505,7 @@ fun DristiNavHost(
                 onTestConnectionClick = { viewModel.testConnection(context) },
                 onResetUsageStats = viewModel::resetUsageStats,
                 onTogglePrismRouter = viewModel::setPrismRouterEnabled,
+                onToggleMayuraDisplayText = viewModel::setMayuraDisplayText,
             )
         }
     }

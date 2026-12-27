@@ -41,6 +41,7 @@ data class SettingsUiState(
     val connectionTestStatus: ConnectionTestStatus? = null,
     val feedbackEvent: SettingsFeedback? = null,
     val prismRouterEnabled: Boolean = true,
+    val mayuraDisplayText: Boolean = false,
 )
 
 sealed interface ConnectionTestStatus {
@@ -73,6 +74,7 @@ class SettingsViewModel(
             val model = settingsRepository.model.first()
             val language = settingsRepository.languageCode.first()
             val prismEnabled = settingsRepository.prismRouterEnabled.first()
+            val mayuraEnabled = settingsRepository.mayuraDisplayText.first()
             _uiState.update {
                 it.copy(
                     apiKey = "",
@@ -82,6 +84,7 @@ class SettingsViewModel(
                     hasKey = hasKey,
                     languageCode = language,
                     prismRouterEnabled = prismEnabled,
+                    mayuraDisplayText = mayuraEnabled,
                 )
             }
         }
@@ -321,6 +324,13 @@ class SettingsViewModel(
         _uiState.update { it.copy(prismRouterEnabled = enabled) }
         viewModelScope.launch {
             settingsRepository.setPrismRouterEnabled(enabled)
+        }
+    }
+
+    fun setMayuraDisplayText(enabled: Boolean) {
+        _uiState.update { it.copy(mayuraDisplayText = enabled) }
+        viewModelScope.launch {
+            settingsRepository.setMayuraDisplayText(enabled)
         }
     }
 

@@ -216,6 +216,71 @@ class DocumentRepository(
         dao.deleteById(id)
     }
 
+    /**
+     * Translates a stored document using Sarvam Document AI Translate's 6-step pipeline.
+     * Falls back to text-level [translationProvider] on parsed markdown if the async job fails.
+     */
+    suspend fun translateDocument(
+        id: String,
+        targetLanguageCode: String,
+        fallbackProvider: com.dristi.app.domain.translate.TranslationProvider? = null,
+    ): AppResult<DocumentEntity> {
+        val entity = dao.getById(id)
+            ?: return AppResult.Failure(AppError.NotFound("Document '$id' not found"))
+        val apiKey = apiKeyProvider().trim()
+        if (apiKey.isEmpty()) return AppResult.Failure(AppError.MissingKey)
+
+        val file = existingFileOrError(entity)
+        val docJobResult = if (file != null) {
+            val bytes = runCatching { file.readBytes() }.getOrNull()
+            if (bytes != null && bytes.isNotEmpty()) {
+                api.translateDocumentBytes(
+                    apiKey = apiKey,
+                    fileName = file.name,
+                    bytes = bytes,
+                    mimeType = entity.mimeType,
+                    sourceLanguageCode = entity.languageCode,
+                    targetLanguageCode = targetLanguageCode,
+                )
+            } else {
+                AppResult.Failure(AppError.BadRequest("Document file is empty"))
+            }
+        } else {
+            AppResult.Failure(AppError.BadRequest("Document file is missing"))
+        }
+
+        val resolvedText = when (docJobResult) {
+            is AppResult.Success -> docJobResult.value.translatedContent
+            is AppResult.Failure -> {
+                val md = entity.markdown?.trim().orEmpty()
+                if (fallbackProvider != null && md.isNotEmpty()) {
+                    when (
+                        val fb = fallbackProvider.translate(
+                            apiKey = apiKey,
+                            text = md,
+                            targetLanguageCode = targetLanguageCode,
+                            sourceLanguageCode = entity.languageCode,
+                        )
+                    ) {
+                        is AppResult.Success -> fb.value.translatedText
+                        is AppResult.Failure -> return docJobResult
+                    }
+                } else {
+                    return docJobResult
+                }
+            }
+        }
+
+        val updated = entity.copy(
+            translatedMarkdown = resolvedText,
+            translatedLanguage = targetLanguageCode,
+            error = null,
+            updatedAt = clock(),
+        )
+        dao.update(updated)
+        return AppResult.Success(updated)
+    }
+
     private fun existingFileOrError(entity: DocumentEntity): File? {
         val path = entity.localPath ?: return null
         return File(path).takeIf { it.exists() && it.length() > 0L }

@@ -66,6 +66,7 @@ class VoiceSessionManager(
     private val onUsageTtsChars: suspend (Int) -> Unit = {},
     private val onQuotaExhausted: suspend () -> Unit = {},
     private val voiceSettingsResolver: VoiceSettingsResolver? = null,
+    private val mayuraTranslator: com.dristi.app.domain.translate.TranslationProvider? = null,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val externalScope: CoroutineScope? = null,
 ) : VoiceController {
@@ -792,10 +793,38 @@ class VoiceSessionManager(
                 onUsageTurnCompleted()
                 flushStreamedSttSeconds()
 
+                // Opt-in Mayura display text when outputMode == ENGLISH_TRANSLITERATED.
+                val displayText = if (
+                    settingsNow.outputMode == VoiceOutputMode.ENGLISH_TRANSLITERATED &&
+                    settingsNow.mayuraDisplayText &&
+                    mayuraTranslator != null &&
+                    parsed.voiceText.isNotBlank()
+                ) {
+                    val key = runCatching { apiKeyProvider().trim() }.getOrDefault("")
+                    if (key.isNotEmpty()) {
+                        val tr = runCatching {
+                            mayuraTranslator.translate(
+                                apiKey = key,
+                                text = parsed.voiceText,
+                                targetLanguageCode = "en-IN",
+                                sourceLanguageCode = finalLanguage,
+                                roman = true,
+                            )
+                        }.getOrNull()
+                        (tr as? com.dristi.app.core.error.AppResult.Success)
+                            ?.value?.translatedText?.takeIf { it.isNotBlank() }
+                            ?: parsed.displayText
+                    } else {
+                        parsed.displayText
+                    }
+                } else {
+                    parsed.displayText
+                }
+
                 // Store/show displayText (English/transliterated in Case I, native in Case II).
                 callbacks.onAssistantReplyCompleted(
                     turnId = turnId,
-                    text = parsed.displayText,
+                    text = displayText,
                     reasoning = replyReasoning,
                     toolCalls = replyToolCalls,
                 )
@@ -817,7 +846,7 @@ class VoiceSessionManager(
                         ttsModel = settingsNow.ttsModel,
                         ttsSpeaker = effectiveSpeaker,
                         partialTranscript = "",
-                        assistantFullText = parsed.displayText,
+                        assistantFullText = displayText,
                         assistantSpokenProgress = 0f,
                     )
                 }

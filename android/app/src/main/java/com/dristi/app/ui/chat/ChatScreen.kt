@@ -162,6 +162,7 @@ fun ChatScreen(
     onSetChatVoiceModel: (String) -> Unit = {},
     onSetChatVoiceSpeaker: (String) -> Unit = {},
     onResetChatVoiceSettings: () -> Unit = {},
+    onTranslateMessage: (messageId: String, targetLanguageCode: String) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -316,6 +317,7 @@ fun ChatScreen(
     }
 
     var drawerBusy by remember { mutableStateOf(false) }
+    var translateTargetMessageId by remember { mutableStateOf<String?>(null) }
 
     fun closeDrawerAndRun(action: (() -> Unit)? = null) {
         if (drawerBusy) return
@@ -634,14 +636,50 @@ fun ChatScreen(
                         }
                     }
                     items(uiState.messages, key = { it.id }) { message ->
-                        MessageBubble(
-                            message = message,
-                            onRetry = if (message.status == MessageStatus.ERROR) {
-                                { onRetryClick(message.id) }
-                            } else {
-                                null
-                            },
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .combinedClickable(
+                                    onClick = {},
+                                    onLongClick = {
+                                        if (message.status == MessageStatus.COMPLETE && message.text.isNotBlank()) {
+                                            translateTargetMessageId = message.id
+                                        }
+                                    },
+                                ),
+                        ) {
+                            MessageBubble(
+                                message = message,
+                                onRetry = if (message.status == MessageStatus.ERROR) {
+                                    { onRetryClick(message.id) }
+                                } else {
+                                    null
+                                },
+                            )
+                            if (!message.translatedText.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(DristiRadii.Card),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                    modifier = Modifier
+                                        .padding(top = 4.dp, start = 12.dp, end = 12.dp),
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                        Text(
+                                            text = message.translatedLanguage?.let {
+                                                com.dristi.app.domain.translate.TranslateLanguageCatalog.displayNameFor(it)
+                                            } ?: "Translation",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        )
+                                        Text(
+                                            text = message.translatedText,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -740,6 +778,51 @@ fun ChatScreen(
                 onSetSpeaker = onSetChatVoiceSpeaker,
                 onResetToGlobal = onResetChatVoiceSettings,
             )
+        }
+    }
+
+    translateTargetMessageId?.let { targetId ->
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { translateTargetMessageId = null },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.chat_translate_sheet_title),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+                com.dristi.app.domain.translate.TranslateLanguageCatalog.ALL_LANGUAGES.forEach { option ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                onTranslateMessage(targetId, option.code)
+                                translateTargetMessageId = null
+                            }
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(option.displayName, style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = if (option.supportsMayura) "Mayura" else "Sarvam",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
         }
     }
 

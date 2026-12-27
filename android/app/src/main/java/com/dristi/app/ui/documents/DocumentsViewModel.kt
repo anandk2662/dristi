@@ -35,12 +35,14 @@ data class DocumentsUiState(
     val isExtracting: Boolean = false,
     val isClassifying: Boolean = false,
     val isSplitting: Boolean = false,
+    val isTranslating: Boolean = false,
     val error: String? = null,
 )
 
 class DocumentsViewModel(
     private val documentRepository: DocumentRepository,
     private val documentPreprocessor: DocumentPreprocessor,
+    private val translationProvider: com.dristi.app.domain.translate.TranslationProvider? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DocumentsUiState())
@@ -217,6 +219,26 @@ class DocumentsViewModel(
         }
     }
 
+    fun translateDocument(id: String, targetLanguageCode: String) {
+        if (_uiState.value.isTranslating) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTranslating = true, error = null) }
+            val result = withContext(Dispatchers.IO) {
+                documentRepository.translateDocument(
+                    id = id,
+                    targetLanguageCode = targetLanguageCode,
+                    fallbackProvider = translationProvider,
+                )
+            }
+            when (result) {
+                is AppResult.Success -> _uiState.update { it.copy(isTranslating = false) }
+                is AppResult.Failure -> _uiState.update {
+                    it.copy(isTranslating = false, error = friendlyError(result.error))
+                }
+            }
+        }
+    }
+
     fun parseExtractedFields(rawJson: String): List<ExtractedFieldSummary> =
         documentRepository.parseExtractedFields(rawJson)
 
@@ -243,12 +265,14 @@ class DocumentsViewModel(
     class Factory(
         private val documentRepository: DocumentRepository,
         private val documentPreprocessor: DocumentPreprocessor,
+        private val translationProvider: com.dristi.app.domain.translate.TranslationProvider? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
             DocumentsViewModel(
                 documentRepository = documentRepository,
                 documentPreprocessor = documentPreprocessor,
+                translationProvider = translationProvider,
             ) as T
     }
 }

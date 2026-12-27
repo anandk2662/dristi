@@ -255,6 +255,12 @@ class AppContainer(context: Context) {
                 ListDocumentsTool(documentRepository),
                 GetDocumentTool(documentRepository),
                 ExtractDocumentTool(documentRepository),
+                com.dristi.app.platform.tools.TranslateDocumentTool(documentRepository),
+                // Phase F: Translation
+                com.dristi.app.platform.tools.TranslateTextTool(
+                    translationProvider = translationProvider,
+                    apiKeyProvider = { settingsRepository.apiKey.first() },
+                ),
                 // Phase C: Clock & Reminders
                 CreateReminderTool(noteRepository, reminderScheduler, taskRepository),
                 ListRemindersTool(noteRepository),
@@ -292,6 +298,21 @@ class AppContainer(context: Context) {
                 SetVoiceSpeakerTool(voiceToolStore, voiceControllerProxy),
             ),
             permissionGate = toolPermissionStore,
+        )
+    }
+
+    val mayuraClient: com.dristi.app.data.translate.MayuraClient by lazy {
+        com.dristi.app.data.translate.MayuraClient()
+    }
+
+    val sarvamTranslateClient: com.dristi.app.data.translate.SarvamTranslateClient by lazy {
+        com.dristi.app.data.translate.SarvamTranslateClient()
+    }
+
+    val translationProvider: com.dristi.app.domain.translate.TranslationProvider by lazy {
+        com.dristi.app.data.translate.SmartTranslationProvider(
+            mayuraClient = mayuraClient,
+            sarvamTranslateClient = sarvamTranslateClient,
         )
     }
 
@@ -448,6 +469,7 @@ class AppContainer(context: Context) {
             onUsageTtsChars = { chars -> usageStatsStore.recordTtsCharacters(chars) },
             onQuotaExhausted = { usageStatsStore.markCreditsExhausted(true) },
             voiceSettingsResolver = voiceSettingsResolver,
+            mayuraTranslator = mayuraClient,
         )
     }
 

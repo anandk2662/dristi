@@ -575,4 +575,36 @@
     <string name="settings_prism_router_desc">Filters tool schemas per message for faster, cheaper responses. Falls back automatically on error.</string>
     <string name="notes_dictate_cd">Dictate note</string>
     <string name="notes_dictating">Listening…</string>
+
+    <!-- Phase F: Services Permissions -->
+    <string name="perm_category_services">Services</string>
+    <string name="perm_tool_translate_text_title">Translate text &amp; documents</string>
+    <string name="perm_tool_translate_text_desc">Let background AI tasks translate text and documents with Sarvam Translate / Mayura</string>
+    <string name="perm_tool_content_dub_title">Dub audio &amp; video</string>
+    <string name="perm_tool_content_dub_desc">Let background AI tasks dub media via Sarvam Content Studio</string>
+    <string name="perm_tool_voice_agents_call_title">Place outbound call</string>
+    <string name="perm_tool_voice_agents_call_desc">Let Dristi trigger a Voice Agents phone call to your number</string>
+    <string name="perm_tool_work_research_title">Deep research (Cowork)</string>
+    <string name="perm_tool_work_research_desc">Let Dristi run background research briefs via Sarvam Cowork and save results to Notes</string>
+
+    <!-- Phase F: Translate & Document AI Translate -->
+    <string name="settings_mayura_display_title">Use Mayura for display text</string>
+    <string name="settings_mayura_display_desc">Translate Lively voice text into English/romanized display text using Mayura</string>
+    <string name="chat_translate_action">Translate to…</string>
+    <string name="chat_translate_sheet_title">Translate message</string>
+    <string name="notes_translate_action">Translate</string>
+    <string name="documents_translate_action">Translate</string>
+    <string name="documents_dub_action">Dub to…</string>
+
+    <!-- Phase F: Voice Clone, Voice Agents, Cowork -->
+    <string name="settings_my_voice_title">My voice (Clone)</string>
+    <string name="settings_my_voice_desc">Record a 10–15s sample to clone your voice for TTS</string>
+    <string name="settings_my_voice_record">Record sample</string>
+    <string name="settings_my_voice_stop">Stop &amp; clone</string>
+    <string name="settings_my_voice_clear">Remove cloned voice</string>
+    <string name="settings_voice_agents_title">Voice Agents (Call me)</string>
+    <string name="settings_voice_agents_desc">Configure outbound telephony org, workspace, app, connection, and phone numbers</string>
+    <string name="settings_cowork_title">Cowork (Deep work)</string>
+    <string name="settings_cowork_desc">Configure Managed Agent ID for background research tasks</string>
+    <string name="action_configure">Configure</string>
 </resources>

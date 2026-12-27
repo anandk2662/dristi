@@ -11,6 +11,7 @@ enum class PermissionCategory(val labelRes: Int) {
     SYSTEM(R.string.perm_category_system),
     CONTACTS(R.string.perm_category_contacts),
     VOICE(R.string.perm_category_voice),
+    SERVICES(R.string.perm_category_services),
 }
 
 data class ToolPermission(
@@ -67,6 +68,12 @@ object ToolPermissions {
     const val DOCUMENTS_READ = "documents.read"
 
     const val VOICE_CONTROL = "voice.control"
+
+    // Phase F: Online Sarvam Services (all opt-in / default OFF)
+    const val TRANSLATE_TEXT = "translate.text"
+    const val CONTENT_DUB = "content.dub"
+    const val VOICE_AGENTS_CALL = "voice_agents.call"
+    const val WORK_RESEARCH = "work.research"
 
     /** Permissions enabled by one-time Phase C defaults migration for already-seeded stores. */
     val phaseCDefaultOnIds: Set<String> = setOf(
@@ -257,6 +264,35 @@ object ToolPermissions {
             category = PermissionCategory.VOICE,
             titleRes = R.string.perm_tool_voice_control_title,
             descriptionRes = R.string.perm_tool_voice_control_desc,
+            defaultOn = false,
+        ),
+        // Phase F: Services (online-only, all default OFF)
+        ToolPermission(
+            id = TRANSLATE_TEXT,
+            category = PermissionCategory.SERVICES,
+            titleRes = R.string.perm_tool_translate_text_title,
+            descriptionRes = R.string.perm_tool_translate_text_desc,
+            defaultOn = false,
+        ),
+        ToolPermission(
+            id = CONTENT_DUB,
+            category = PermissionCategory.SERVICES,
+            titleRes = R.string.perm_tool_content_dub_title,
+            descriptionRes = R.string.perm_tool_content_dub_desc,
+            defaultOn = false,
+        ),
+        ToolPermission(
+            id = VOICE_AGENTS_CALL,
+            category = PermissionCategory.SERVICES,
+            titleRes = R.string.perm_tool_voice_agents_call_title,
+            descriptionRes = R.string.perm_tool_voice_agents_call_desc,
+            defaultOn = false,
+        ),
+        ToolPermission(
+            id = WORK_RESEARCH,
+            category = PermissionCategory.SERVICES,
+            titleRes = R.string.perm_tool_work_research_title,
+            descriptionRes = R.string.perm_tool_work_research_desc,
             defaultOn = false,
         ),
     )
