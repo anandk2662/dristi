@@ -1,7 +1,12 @@
 package com.dristi.app.ui.notes
 
+import android.Manifest
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +66,10 @@ import com.dristi.app.R
 import com.dristi.app.data.notes.NoteEntity
 import com.dristi.app.data.notes.ReminderRepeat
 import com.dristi.app.data.notes.ReminderState
+import com.dristi.app.data.voice.SttSessionFactory
+import com.dristi.app.domain.lively.SttEngine
+import com.dristi.app.domain.voice.DictationEngine
+import com.dristi.app.platform.audio.OneShotDictation
 import com.dristi.app.ui.components.ConfirmDialog
 import com.dristi.app.ui.theme.DristiRadii
 import java.time.Instant
@@ -72,6 +82,11 @@ import java.util.Locale
 fun NotesScreen(
     uiState: NotesUiState,
     initialOpenNoteId: String? = null,
+    sttEngine: SttEngine = SttEngine.ANDROID_ON_DEVICE,
+    languageCode: String = "en-IN",
+    sttSessionFactory: SttSessionFactory? = null,
+    dictateEngine: DictationEngine? = null,
+    apiKeyProvider: (suspend () -> String)? = null,
     onSaveNote: (id: String?, title: String, body: String, remindAt: Long?, repeat: ReminderRepeat, onSaved: () -> Unit) -> Unit,
     onDeleteNote: (String) -> Unit,
     onClearFormError: () -> Unit,
@@ -195,6 +210,11 @@ fun NotesScreen(
         NoteEditorDialog(
             initial = editingNote,
             errorMessage = uiState.formError,
+            sttEngine = sttEngine,
+            languageCode = languageCode,
+            sttSessionFactory = sttSessionFactory,
+            dictateEngine = dictateEngine,
+            apiKeyProvider = apiKeyProvider,
             onDismiss = {
                 showEditor = false
                 onClearFormError()
@@ -335,6 +355,11 @@ private fun NoteRowCard(
 private fun NoteEditorDialog(
     initial: NoteEntity?,
     errorMessage: String?,
+    sttEngine: SttEngine,
+    languageCode: String,
+    sttSessionFactory: SttSessionFactory?,
+    dictateEngine: DictationEngine?,
+    apiKeyProvider: (suspend () -> String)?,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)?,
     onSave: (title: String, body: String, remindAt: Long?, repeat: ReminderRepeat) -> Unit,
@@ -346,6 +371,45 @@ private fun NoteEditorDialog(
     var body by remember(initial?.id) { mutableStateOf(initial?.body.orEmpty()) }
     var remindAt by remember(initial?.id) { mutableStateOf(initial?.remindAt?.takeIf { it > 0L }) }
     var repeat by remember(initial?.id) { mutableStateOf(initial?.repeatEnum() ?: ReminderRepeat.NONE) }
+    var isDictating by remember { mutableStateOf(false) }
+    var dictationError by remember { mutableStateOf<String?>(null) }
+
+    val dictation = remember(context, sttSessionFactory, dictateEngine, apiKeyProvider) {
+        OneShotDictation(
+            context = context,
+            sttSessionFactory = sttSessionFactory,
+            dictateEngine = dictateEngine,
+            apiKeyProvider = apiKeyProvider,
+        )
+    }
+
+    DisposableEffect(dictation) {
+        onDispose { dictation.release() }
+    }
+
+    val startNoteDictation: () -> Unit = {
+        dictationError = null
+        isDictating = true
+        dictation.start(
+            engine = sttEngine,
+            languageCode = languageCode,
+            onResult = { text ->
+                body = if (body.isBlank()) text else "$body $text"
+            },
+            onError = { err -> dictationError = err },
+            onFinished = { isDictating = false },
+        )
+    }
+
+    val micPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            startNoteDictation()
+        } else {
+            dictationError = context.getString(R.string.voice_mic_permission_denied)
+        }
+    }
 
     fun pickDateTime() {
         val base = LocalDateTime.ofInstant(
@@ -412,11 +476,48 @@ private fun NoteEditorDialog(
                 OutlinedTextField(
                     value = body,
                     onValueChange = { body = it },
-                    label = { Text(stringResource(R.string.notes_field_body)) },
+                    label = { Text(stringResource(if (isDictating) R.string.notes_dictating else R.string.notes_field_body)) },
                     minLines = 3,
                     maxLines = 6,
+                    trailingIcon = {
+                        IconButton(
+                            onClick = {
+                                if (isDictating) {
+                                    dictation.stop(submitPending = true)
+                                    isDictating = false
+                                } else {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.RECORD_AUDIO,
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        startNoteDictation()
+                                    } else {
+                                        micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                }
+                            },
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_mic),
+                                contentDescription = stringResource(R.string.notes_dictate_cd),
+                                tint = if (isDictating) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (dictationError != null) {
+                    Text(
+                        text = dictationError!!,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
 
                 Text(
                     text = stringResource(R.string.notes_reminder_label),

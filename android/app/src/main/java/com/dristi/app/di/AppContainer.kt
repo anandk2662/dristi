@@ -9,6 +9,7 @@ import com.dristi.app.data.documents.DocumentDatabase
 import com.dristi.app.data.documents.DocumentRepository
 import com.dristi.app.data.notes.NoteDatabase
 import com.dristi.app.data.notes.NoteRepository
+import com.dristi.app.data.routing.PrismRouter
 import com.dristi.app.data.scheduler.TaskDatabase
 import com.dristi.app.data.scheduler.TaskRepository
 import com.dristi.app.data.settings.ApiSettings
@@ -17,6 +18,7 @@ import com.dristi.app.data.settings.ToolPermissionStore
 import com.dristi.app.data.settings.UsageStatsStore
 import com.dristi.app.data.vision.SarvamVisionClient
 import com.dristi.app.data.voice.ApiConnectionTester
+import com.dristi.app.data.voice.SarvamDictateClient
 import com.dristi.app.data.voice.SarvamSttClient
 import com.dristi.app.data.voice.SarvamTtsClient
 import com.dristi.app.data.voice.SarvamTtsPreviewClient
@@ -24,6 +26,7 @@ import com.dristi.app.data.voice.SarvamVoiceConfig
 import com.dristi.app.data.voice.VoiceOutputMode
 import com.dristi.app.data.voice.VoicePreviewDatabase
 import com.dristi.app.domain.chat.ChatService
+import com.dristi.app.domain.routing.IntentRouter
 import com.dristi.app.domain.tools.ConfirmationCoordinator
 import com.dristi.app.domain.tools.ToolOrigin
 import com.dristi.app.domain.tools.ToolRegistry
@@ -292,13 +295,32 @@ class AppContainer(context: Context) {
         )
     }
 
+    val intentRouter: IntentRouter by lazy {
+        PrismRouter(
+            apiKeyProvider = { settingsRepository.apiKey.first() },
+            enabledProvider = { settingsRepository.prismRouterEnabled.first() },
+        )
+    }
+
+    val sarvamDictateClient: SarvamDictateClient by lazy {
+        SarvamDictateClient(okHttpClient = voiceOkHttpClient)
+    }
+
     private fun buildInteractiveChatService(
         settingsProvider: suspend () -> ApiSettings,
         systemPrompt: String? = null,
         systemPromptProvider: (() -> String?)? = null,
+        alwaysIncludeVoiceTools: Boolean = false,
     ): ChatService = OpenAiChatService(
         settingsProvider = settingsProvider,
         toolSchemasProvider = { toolRegistry.schemas() },
+        toolSchemasForMessageProvider = { userText ->
+            val decision = intentRouter.route(userText)
+            toolRegistry.schemasForDecision(
+                decision = decision,
+                alwaysIncludeVoiceTools = alwaysIncludeVoiceTools,
+            )
+        },
         toolExecutor = { name, args ->
             toolRegistry.execute(name, args, origin = ToolOrigin.INTERACTIVE)
         },
@@ -311,6 +333,7 @@ class AppContainer(context: Context) {
         buildInteractiveChatService(
             settingsProvider = { settingsRepository.apiSettings.first() },
             systemPrompt = TASK_DISTINCTION_SYSTEM_PROMPT,
+            alwaysIncludeVoiceTools = false,
         )
     }
 
@@ -322,6 +345,13 @@ class AppContainer(context: Context) {
         OpenAiChatService(
             settingsProvider = { settingsRepository.apiSettings.first() },
             toolSchemasProvider = { toolRegistry.schemas() },
+            toolSchemasForMessageProvider = { userText ->
+                val decision = intentRouter.route(userText)
+                toolRegistry.schemasForDecision(
+                    decision = decision,
+                    alwaysIncludeVoiceTools = false,
+                )
+            },
             toolExecutor = { name, args ->
                 toolRegistry.execute(name, args, origin = ToolOrigin.AGENT)
             },
@@ -399,6 +429,7 @@ class AppContainer(context: Context) {
                 )
             },
             systemPromptProvider = { dynamicVoiceSystemPrompt },
+            alwaysIncludeVoiceTools = true,
         )
     }
 

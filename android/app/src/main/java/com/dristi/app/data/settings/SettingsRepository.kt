@@ -82,6 +82,7 @@ class SettingsRepository(
     private val keyCropMode = stringPreferencesKey("lively_crop_mode")
     private val keyLivelyLiveText = booleanPreferencesKey("lively_live_text_enabled")
     private val keyLivelyVideo = booleanPreferencesKey("lively_video_enabled")
+    private val keyPrismRouterEnabled = booleanPreferencesKey("prism_router_enabled")
 
     /** Checks whether a key is stored without decrypting it. */
     val hasApiKey: Flow<Boolean> = context.settingsDataStore.data.map { prefs ->
@@ -122,6 +123,10 @@ class SettingsRepository(
         prefs[keySttEngine]
             ?.let { raw -> runCatching { SttEngine.valueOf(raw) }.getOrNull() }
             ?: SttEngine.ANDROID_ON_DEVICE
+    }
+
+    val prismRouterEnabled: Flow<Boolean> = context.settingsDataStore.data.map { prefs ->
+        prefs[keyPrismRouterEnabled] ?: true
     }
 
     val voiceSettings: Flow<VoiceSettings> = context.settingsDataStore.data.map { prefs ->
@@ -380,6 +385,12 @@ class SettingsRepository(
     suspend fun setSttMode(mode: SttMode) {
         context.settingsDataStore.edit { prefs ->
             prefs[keySttMode] = mode.name
+        }
+    }
+
+    suspend fun setPrismRouterEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[keyPrismRouterEnabled] = enabled
         }
     }
 

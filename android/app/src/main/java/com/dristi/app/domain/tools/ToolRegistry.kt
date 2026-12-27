@@ -1,6 +1,9 @@
 package com.dristi.app.domain.tools
 
 import com.dristi.app.core.error.AppError
+import com.dristi.app.domain.routing.DeviceDomain
+import com.dristi.app.domain.routing.RouteDecision
+import com.dristi.app.domain.routing.RouteIntent
 import com.dristi.app.domain.tools.schema.JsonSchema
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -35,6 +38,187 @@ class ToolRegistry(
             name = tool.name,
             description = tool.description,
             parameters = tool.params,
+        )
+    }
+
+    /**
+     * Filters tool schemas using a Prism [RouteDecision].
+     * - When [RouteDecision.usedFallback] is `true`, returns all schemas (safe default).
+     * - When [alwaysIncludeVoiceTools] is `true` (Lively), Phase E voice control tools are always attached.
+     */
+    fun schemasForDecision(
+        decision: RouteDecision,
+        alwaysIncludeVoiceTools: Boolean = false,
+    ): List<JsonObject> {
+        if (decision.usedFallback) return schemas()
+
+        val allowed = buildSet<String> {
+            when (decision.intent) {
+                RouteIntent.CHAT -> Unit
+                RouteIntent.DEVICE_ACTION -> when (decision.deviceDomain) {
+                    DeviceDomain.CLOCK -> addAll(CLOCK_TOOL_NAMES)
+                    DeviceDomain.NOTES -> addAll(NOTES_TOOL_NAMES)
+                    DeviceDomain.CALENDAR -> addAll(CALENDAR_TOOL_NAMES)
+                    DeviceDomain.SYSTEM -> addAll(SYSTEM_TOOL_NAMES)
+                    DeviceDomain.NOTIFICATIONS -> addAll(NOTIFICATION_TOOL_NAMES)
+                    DeviceDomain.COMMS -> addAll(COMMS_TOOL_NAMES)
+                    DeviceDomain.ALL -> {
+                        addAll(CLOCK_TOOL_NAMES)
+                        addAll(NOTES_TOOL_NAMES)
+                        addAll(CALENDAR_TOOL_NAMES)
+                        addAll(SYSTEM_TOOL_NAMES)
+                        addAll(NOTIFICATION_TOOL_NAMES)
+                        addAll(COMMS_TOOL_NAMES)
+                    }
+                }
+                RouteIntent.SCHEDULE -> {
+                    addAll(SCHEDULER_TOOL_NAMES)
+                    addAll(CLOCK_TOOL_NAMES)
+                    addAll(CALENDAR_TOOL_NAMES)
+                    add("chat_internals")
+                }
+                RouteIntent.DOCUMENT -> {
+                    addAll(DOCUMENT_TOOL_NAMES)
+                    add("chat_internals")
+                }
+                RouteIntent.TRANSLATE -> {
+                    addAll(TRANSLATE_TOOL_NAMES)
+                    add("list_documents")
+                    add("get_document")
+                }
+                RouteIntent.RESEARCH -> {
+                    addAll(RESEARCH_TOOL_NAMES)
+                    addAll(NOTES_TOOL_NAMES)
+                    add("list_documents")
+                    add("get_document")
+                }
+                RouteIntent.CALL -> {
+                    addAll(CALL_TOOL_NAMES)
+                    add("search_contacts")
+                    add("read_call_log")
+                    add("list_reminders")
+                    add("create_scheduled_task")
+                    add("get_device_time")
+                }
+            }
+            if (alwaysIncludeVoiceTools) {
+                addAll(VOICE_TOOL_NAMES)
+            }
+        }
+
+        if (allowed.isEmpty()) return emptyList()
+        return tools
+            .filter { it.name in allowed }
+            .map { tool ->
+                JsonSchema.functionToolSchema(
+                    name = tool.name,
+                    description = tool.description,
+                    parameters = tool.params,
+                )
+            }
+    }
+
+    companion object {
+        val VOICE_TOOL_NAMES: Set<String> = setOf(
+            "set_voice_language",
+            "get_voice_state",
+            "list_voice_models",
+            "set_voice_model",
+            "set_voice_speaker",
+        )
+
+        val CLOCK_TOOL_NAMES: Set<String> = setOf(
+            "get_device_time",
+            "set_alarm",
+            "show_alarms",
+            "dismiss_alarm",
+            "snooze_alarm",
+            "set_timer",
+            "show_timers",
+            "dismiss_timer",
+            "get_next_alarm",
+            "create_reminder",
+            "list_reminders",
+            "snooze_reminder",
+            "complete_reminder",
+            "delete_reminder",
+        )
+
+        val NOTES_TOOL_NAMES: Set<String> = setOf(
+            "create_note",
+            "list_notes",
+            "get_note",
+            "update_note",
+            "delete_note",
+            "set_note_reminder",
+            "clear_note_reminder",
+        )
+
+        val CALENDAR_TOOL_NAMES: Set<String> = setOf(
+            "list_events",
+            "search_events",
+            "create_event",
+            "update_event",
+            "delete_event",
+            "get_device_time",
+        )
+
+        val SYSTEM_TOOL_NAMES: Set<String> = setOf(
+            "set_dnd",
+            "set_volume",
+            "set_flashlight",
+            "set_ringer_mode",
+            "set_brightness",
+            "set_screen_timeout",
+            "set_auto_rotate",
+            "open_settings",
+            "open_settings_panel",
+            "get_device_status",
+        )
+
+        val NOTIFICATION_TOOL_NAMES: Set<String> = setOf(
+            "send_notification",
+            "list_notifications",
+            "dismiss_notification",
+        )
+
+        val COMMS_TOOL_NAMES: Set<String> = setOf(
+            "search_contacts",
+            "read_call_log",
+            "read_sms",
+            "send_sms",
+        )
+
+        val SCHEDULER_TOOL_NAMES: Set<String> = setOf(
+            "create_scheduled_task",
+            "list_scheduled_tasks",
+            "delete_scheduled_task",
+            "run_scheduled_task_now",
+            "create_offline_task",
+            "list_offline_tasks",
+            "delete_offline_task",
+            "run_offline_task_now",
+        )
+
+        val DOCUMENT_TOOL_NAMES: Set<String> = setOf(
+            "list_documents",
+            "get_document",
+            "extract_document",
+            "translate_document",
+            "dub_media",
+        )
+
+        val TRANSLATE_TOOL_NAMES: Set<String> = setOf(
+            "translate_text",
+            "translate_document",
+        )
+
+        val RESEARCH_TOOL_NAMES: Set<String> = setOf(
+            "deep_research",
+        )
+
+        val CALL_TOOL_NAMES: Set<String> = setOf(
+            "call_me",
         )
     }
 
